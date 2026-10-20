@@ -22,17 +22,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The official go-sdk server is the default, so it runs with no flag
+          - sdk: official
+            official_enabled: ""
+          # Rollback path, remove once the legacy server is removed
           - sdk: mark3labs
-            endpoint: /mcp
             official_enabled: "false"
-          - sdk: official
-            endpoint: /mcp/official
-            official_enabled: "true"
-          # mark3labs is being removed, so only official runs stateless
-          - sdk: official
-            endpoint: /mcp/official
-            official_enabled: "true"
-            session_mode: stateless
+
 
     steps:
       - name: Check out code
@@ -50,6 +46,7 @@ jobs:
       - name: Start server
         env:
           ENABLE_TF_OPERATIONS: true
+          TF_MCP_ENDPOINT: http://localhost:8080/mcp
           TF_X_OFFICIAL_SDK_ENABLED: ${{ matrix.official_enabled }}
           MCP_SESSION_MODE: ${{ matrix.session_mode }}
         run: |
