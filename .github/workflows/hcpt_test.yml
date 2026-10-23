@@ -46,7 +46,6 @@ jobs:
       - name: Start server
         env:
           ENABLE_TF_OPERATIONS: true
-          TF_MCP_ENDPOINT: http://localhost:8080/mcp
           TF_X_OFFICIAL_SDK_ENABLED: ${{ matrix.official_enabled }}
           MCP_SESSION_MODE: ${{ matrix.session_mode }}
         run: |
@@ -54,7 +53,8 @@ jobs:
 
       - name: Run tests against HCPT
         env:
-          TF_MCP_ENDPOINT: http://localhost:8080${{ matrix.endpoint }}
+          TF_MCP_ENDPOINT: http://localhost:8080/mcp
+          TF_X_OFFICIAL_SDK_ENABLED: ${{ matrix.official_enabled }}
           TFE_TOKEN: ${{ secrets.TFE_TOKEN_TESTING }}
           TFE_ORG_NAME: ${{ vars.TEST_TF_ORG_NAME }}
           TFE_USERNAME: ${{ vars.TEST_TF_USERNAME }}
