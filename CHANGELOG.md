@@ -6,6 +6,7 @@ BREAKING CHANGES
 
 IMPROVEMENTS
 
+* Add optional MCP analytics through PostHog. Setting `MCP_POSTHOG_PROJECT_TOKEN` (or `posthog.projectToken` in the Helm chart) sends each tool call's name, duration, errors, client, session, organization, and the agent's stated reason to that PostHog project. Tool arguments and results are never sent, and nothing is sent without a token.
 * Helm chart runs the server with secure defaults: non-root user 65532, read-only root filesystem, no privilege escalation, all capabilities dropped and the RuntimeDefault seccomp profile. [663](https://github.com/hashicorp/terraform-mcp-server/pull/663)
 * Release binaries now include `windows_arm64`, and the README links to the prebuilt binaries on releases.hashicorp.com. [672](https://github.com/hashicorp/terraform-mcp-server/pull/672)
 * On the official server, `tools/list`, `prompts/list`, `resources/list`, `resources/templates/list`, `resources/read` and `server/discover` return the `ttlMs` and `cacheScope` cache hints from MCP protocol 2026-07-28, so clients can cache them for an hour instead of asking again on every connection. Older clients ignore the fields. [669](https://github.com/hashicorp/terraform-mcp-server/pull/669)
