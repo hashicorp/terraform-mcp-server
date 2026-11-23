@@ -29,8 +29,8 @@ require (
 	github.com/google/jsonschema-go v0.4.3
 	github.com/hashicorp/hcl/v2 v2.25.0
 	github.com/hashicorp/terraform-registry-address v0.5.1
-	github.com/posthog/posthog-go v1.41.0
-	github.com/posthog/posthog-go/posthogmcpsdk v1.41.0
+	github.com/posthog/posthog-go v1.44.1
+	github.com/posthog/posthog-go/posthogmcpsdk v1.44.1
 	github.com/zclconf/go-cty v1.20.0
 )
 
