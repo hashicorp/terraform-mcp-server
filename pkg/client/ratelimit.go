@@ -5,6 +5,8 @@ package client
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"strconv"
@@ -89,6 +91,22 @@ type RateLimitMiddleware struct {
 	sessionLimiters map[string]*rate.Limiter
 	mu              sync.RWMutex
 	logger          *log.Logger
+
+	// clientLimiters are the per-client limits for stateless requests, since
+	// there's no session to key on. We never find out when a stateless client
+	// is done, so idle ones get dropped instead.
+	clientLimiters map[string]*clientLimiter
+	clientIdleTTL  time.Duration
+	lastSweep      time.Time
+	now            func() time.Time
+}
+
+// maxClientLimiters caps how many client limiters are kept at once.
+const maxClientLimiters = 10000
+
+type clientLimiter struct {
+	limiter  *rate.Limiter
+	lastSeen time.Time
 }
 
 // NewRateLimitMiddleware creates a new rate limiting middleware
@@ -98,7 +116,67 @@ func NewRateLimitMiddleware(config RateLimitConfig, logger *log.Logger) *RateLim
 		globalLimiter:   rate.NewLimiter(config.GlobalLimit, config.GlobalBurst),
 		sessionLimiters: make(map[string]*rate.Limiter),
 		logger:          logger,
+		clientLimiters:  make(map[string]*clientLimiter),
+		clientIdleTTL:   idleTTL(config.PerSessionLimit, config.PerSessionBurst),
+		now:             time.Now,
 	}
+}
+
+// idleTTL is how long an unused client limiter sticks around. It's never
+// shorter than an empty bucket takes to refill, so dropping one can't give a
+// client extra calls.
+func idleTTL(limit rate.Limit, burst int) time.Duration {
+	ttl := 10 * time.Minute
+	if limit > 0 && limit != rate.Inf {
+		if refill := time.Duration(float64(burst) / float64(limit) * float64(time.Second)); refill > ttl {
+			ttl = refill
+		}
+	}
+	return ttl
+}
+
+// clientKey picks what to rate limit a stateless request on: a hash of the
+// token (so we never keep the token itself), or the client IP if there's no
+// token. Returns "" when there's nothing to go on.
+func clientKey(ctx context.Context) string {
+	if token, _ := ctx.Value(contextKey(TerraformToken)).(string); strings.TrimSpace(token) != "" {
+		sum := sha256.Sum256([]byte(strings.TrimSpace(token)))
+		return "token:" + hex.EncodeToString(sum[:])
+	}
+	if ip, _ := ctx.Value(securityClientIPKey).(string); ip != "" {
+		return "ip:" + ip
+	}
+	return ""
+}
+
+// allowClient checks key's per-client limit and drops idle limiters while
+// it's at it.
+func (m *RateLimitMiddleware) allowClient(key string) bool {
+	now := m.now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if now.Sub(m.lastSweep) >= m.clientIdleTTL {
+		for k, c := range m.clientLimiters {
+			if now.Sub(c.lastSeen) >= m.clientIdleTTL {
+				delete(m.clientLimiters, k)
+			}
+		}
+		m.lastSweep = now
+	}
+
+	c, ok := m.clientLimiters[key]
+	if !ok {
+		// Fake tokens are free to make, so cap how many limiters we keep. Once
+		// it's full, new clients only get the global limit.
+		if len(m.clientLimiters) >= maxClientLimiters {
+			return true
+		}
+		c = &clientLimiter{limiter: rate.NewLimiter(m.config.PerSessionLimit, m.config.PerSessionBurst)}
+		m.clientLimiters[key] = c
+	}
+	c.lastSeen = now
+	return c.limiter.AllowN(now, 1)
 }
 
 // getSessionLimiter gets or creates a rate limiter for a session
@@ -124,20 +202,12 @@ func (m *RateLimitMiddleware) getSessionLimiter(sessionID string) *rate.Limiter 
 	return limiter
 }
 
-// Allow checks the global and, if sessionID is non-empty, the per-session
-// rate limit for a tool call. It has no dependency on any specific MCP SDK.
-// Rejections are logged as security events with the request id and client IP
-// from ctx.
+// Allow checks the per-session limit (or per-client when there's no session),
+// then the global limit. The caller's own limit goes first so a client that's
+// over it can't eat into the global limit for everyone else. It doesn't depend
+// on either MCP SDK, and rejections get logged as security events with the
+// request id and client IP from ctx.
 func (m *RateLimitMiddleware) Allow(ctx context.Context, sessionID, toolName string) error {
-	if !m.globalLimiter.Allow() {
-		LogSecurityEvent(ctx, m.logger, SecurityEvent{
-			Event:  SecurityEventRateLimited,
-			Tool:   toolName,
-			Reason: "global rate limit exceeded",
-		})
-		return errors.New("rate limit exceeded: too many requests globally")
-	}
-
 	if sessionID != "" {
 		sessionLimiter := m.getSessionLimiter(sessionID)
 		if !sessionLimiter.Allow() {
@@ -148,6 +218,24 @@ func (m *RateLimitMiddleware) Allow(ctx context.Context, sessionID, toolName str
 			})
 			return errors.New("rate limit exceeded: too many requests from this session")
 		}
+	} else if key := clientKey(ctx); key != "" {
+		if !m.allowClient(key) {
+			LogSecurityEvent(ctx, m.logger, SecurityEvent{
+				Event:  SecurityEventRateLimited,
+				Tool:   toolName,
+				Reason: "client rate limit exceeded",
+			})
+			return errors.New("rate limit exceeded: too many requests from this client")
+		}
+	}
+
+	if !m.globalLimiter.Allow() {
+		LogSecurityEvent(ctx, m.logger, SecurityEvent{
+			Event:  SecurityEventRateLimited,
+			Tool:   toolName,
+			Reason: "global rate limit exceeded",
+		})
+		return errors.New("rate limit exceeded: too many requests globally")
 	}
 
 	m.logger.Debugf("Rate limit check passed for tool: %s", toolName)
