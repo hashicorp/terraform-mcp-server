@@ -581,6 +581,12 @@ https://releases.hashicorp.com/terraform-mcp-server/index.json
 https://releases.hashicorp.com/terraform-mcp-server/{version}/index.json
 ```
 
+`index.json` lists every version without an order, so to get the latest release and its download URLs directly, use the releases API:
+
+```text
+https://api.releases.hashicorp.com/v1/releases/terraform-mcp-server/latest
+```
+
 Release artifacts use these URL patterns:
 
 ```text
@@ -591,6 +597,13 @@ https://releases.hashicorp.com/terraform-mcp-server/{version}/terraform-mcp-serv
 ```
 
 The version does not include a `v` prefix. Use the version-specific `index.json` to find the available operating systems, architectures, and signature filenames. Verify the downloaded archive, unzip it, and either move the binary onto your `PATH` or configure your MCP client with its full path.
+
+To verify the archive, check it against the SHA256SUMS file, then check the signature on that file with [HashiCorp's public key](https://www.hashicorp.com/security):
+
+```bash
+shasum -a 256 -c terraform-mcp-server_{version}_SHA256SUMS --ignore-missing
+gpg --verify terraform-mcp-server_{version}_SHA256SUMS.sig terraform-mcp-server_{version}_SHA256SUMS
+```
 
 ## Install from source
 
