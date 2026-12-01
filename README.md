@@ -574,7 +574,23 @@ A Helm chart for deploying the server on Kubernetes is available under [`helm/te
 
 ## Download a binary
 
-Prebuilt binaries for Linux, macOS, Windows, FreeBSD and Solaris are published on [releases.hashicorp.com](https://releases.hashicorp.com/terraform-mcp-server/), along with signed SHA256 checksums. Download the zip for your platform, unzip it, and point your MCP client at the `terraform-mcp-server` binary.
+Prebuilt binaries for Linux, macOS, Windows, FreeBSD and Solaris are published on [releases.hashicorp.com](https://releases.hashicorp.com/terraform-mcp-server/), along with signed SHA256 checksums. Release metadata is also available as JSON:
+
+```text
+https://releases.hashicorp.com/terraform-mcp-server/index.json
+https://releases.hashicorp.com/terraform-mcp-server/{version}/index.json
+```
+
+Release artifacts use these URL patterns:
+
+```text
+https://releases.hashicorp.com/terraform-mcp-server/{version}/terraform-mcp-server_{version}_{os}_{arch}.zip
+https://releases.hashicorp.com/terraform-mcp-server/{version}/terraform-mcp-server_{version}_SHA256SUMS
+https://releases.hashicorp.com/terraform-mcp-server/{version}/terraform-mcp-server_{version}_SHA256SUMS.sig
+https://releases.hashicorp.com/terraform-mcp-server/{version}/terraform-mcp-server_{version}_SHA256SUMS.{key-id}.sig
+```
+
+The version does not include a `v` prefix. Use the version-specific `index.json` to find the available operating systems, architectures, and signature filenames. Verify the downloaded archive, unzip it, and either move the binary onto your `PATH` or configure your MCP client with its full path.
 
 ## Install from source
 
