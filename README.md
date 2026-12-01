@@ -1005,7 +1005,8 @@ terraform-mcp-server stdio
 | `make test-http` | Test HTTP health endpoint |
 | `make clean` | Remove build artifacts |
 | `make help` | Show all available commands |
-| `make loadtest` | defaults to 2 workers, 2 requests per second per worker, and a 30-second duration. Override these with `LOADTEST_WORKERS`, `LOADTEST_QPS`, and `LOADTEST_DURATION`; use `LOADTEST_FLAGS` for additional flags such as `-v`. |
+
+`make loadtest`  defaults to 2 workers, 2 requests per second per worker, and a 30-second duration. Override these with `LOADTEST_WORKERS`, `LOADTEST_QPS`, and `LOADTEST_DURATION`; use `LOADTEST_FLAGS` for additional flags such as `-v`. 
 
 ## Contributing
 
