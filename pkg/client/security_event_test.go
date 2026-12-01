@@ -5,10 +5,13 @@ package client
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/hashicorp/go-tfe"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -105,7 +108,7 @@ func TestRequireTokenLogsSecurityEvents(t *testing.T) {
 		for _, entry := range hook.AllEntries() {
 			assert.NotContains(t, entry.Message, "junk-token")
 			for _, value := range entry.Data {
-				assert.NotEqual(t, "junk-token", value, "the token must never be logged")
+				assert.NotContains(t, fmt.Sprint(value), "junk-token", "the token must never be logged")
 			}
 		}
 	})
@@ -209,4 +212,27 @@ func TestLegacyToolAllowlistLogsSecurityEvent(t *testing.T) {
 	assert.Equal(t, "list_workspaces", events[0]["tool"])
 	assert.Equal(t, "other-org", events[0]["organization"])
 	assert.Equal(t, "req-legacy", events[0]["request_id"])
+}
+
+func TestOversizedFieldsAreTruncated(t *testing.T) {
+	long := strings.Repeat("a", 10000)
+	fields := securityEventFields(context.Background(), SecurityEvent{
+		Event:        SecurityEventOrganizationNotAllowed,
+		Tool:         long,
+		Organization: long,
+	})
+	assert.Len(t, fields["tool"], maxSecurityFieldBytes)
+	assert.Len(t, fields["organization"], maxSecurityFieldBytes)
+
+	t.Run("doesn't split a multi-byte character", func(t *testing.T) {
+		// 255 bytes of ascii then a 3 byte character that would straddle the cap
+		value := strings.Repeat("a", maxSecurityFieldBytes-1) + "界"
+		got := truncateField(value)
+		assert.True(t, utf8.ValidString(got))
+		assert.Equal(t, strings.Repeat("a", maxSecurityFieldBytes-1), got)
+	})
+
+	t.Run("leaves short values alone", func(t *testing.T) {
+		assert.Equal(t, "list_runs", truncateField("list_runs"))
+	})
 }

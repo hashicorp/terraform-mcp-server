@@ -5,6 +5,7 @@ package client
 
 import (
 	"context"
+	"unicode/utf8"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -42,6 +43,24 @@ type SecurityEvent struct {
 // gets forwarded to HCP Terraform.
 const securityClientIPKey contextKey = "security_client_ip"
 
+// maxSecurityFieldBytes caps the fields that come from client input, so a huge
+// tool or organization name can't blow up the logs. Some middleware logs before
+// the input has been validated.
+const maxSecurityFieldBytes = 256
+
+// truncateField cuts value to maxSecurityFieldBytes without splitting a
+// multi-byte character.
+func truncateField(value string) string {
+	if len(value) <= maxSecurityFieldBytes {
+		return value
+	}
+	cut := maxSecurityFieldBytes
+	for cut > 0 && !utf8.RuneStart(value[cut]) {
+		cut--
+	}
+	return value[:cut]
+}
+
 // securityEventFields builds the fields for an event, with the request id and
 // client IP taken from ctx.
 func securityEventFields(ctx context.Context, event SecurityEvent) map[string]any {
@@ -54,8 +73,8 @@ func securityEventFields(ctx context.Context, event SecurityEvent) map[string]an
 	add("request_id", RequestIDFromContext(ctx))
 	clientIP, _ := ctx.Value(securityClientIPKey).(string)
 	add("client_ip", clientIP)
-	add("tool", event.Tool)
-	add("organization", event.Organization)
+	add("tool", truncateField(event.Tool))
+	add("organization", truncateField(event.Organization))
 	add("reason", event.Reason)
 	return fields
 }

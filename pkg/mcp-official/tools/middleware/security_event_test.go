@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/go-tfe"
@@ -88,4 +89,25 @@ func TestAPIErrorsLogsInvalidToken(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, securityEntries(hook))
 	})
+}
+
+// The allowlist logs the organization before anything validates it, so a huge
+// name from the client gets cut down in the event
+func TestOfficialAllowlistTruncatesOversizedFields(t *testing.T) {
+	logger, hook := securityHook()
+	next := func(context.Context, string, mcp.Request) (mcp.Result, error) {
+		return &mcp.CallToolResult{}, nil
+	}
+	huge := strings.Repeat("x", 10000)
+	request := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{
+		Name:      huge,
+		Arguments: json.RawMessage(`{"terraform_org_name":"` + huge + `"}`),
+	}}
+	_, err := OrganizationAllowlist([]string{"acme"}, logger)(next)(context.Background(), "tools/call", request)
+	require.NoError(t, err)
+
+	events := securityEntries(hook)
+	require.Len(t, events, 1)
+	assert.Len(t, events[0]["tool"], 256)
+	assert.Len(t, events[0]["organization"], 256)
 }
