@@ -8,7 +8,10 @@ DOCKER=docker
 
 TARGET_DIR ?= $(CURDIR)/dist
 LOADTEST_ENDPOINT ?= http://localhost:8080/mcp
-LOADTEST_FLAGS ?= -workers=2 -qps=2 -duration=30s
+LOADTEST_WORKERS ?= 2
+LOADTEST_QPS ?= 2
+LOADTEST_DURATION ?= 30s
+LOADTEST_FLAGS ?=
 
 # Build flags
 LDFLAGS=-ldflags="-s -w"
@@ -75,8 +78,9 @@ docker-run-http:
 	$(DOCKER) run -p 8080:8080 --rm $(BINARY_NAME):$(VERSION) http --transport-port 8080 --transport-host 0.0.0.0
 
 # Run a load test against an existing StreamableHTTP server
+# Usage: make loadtest LOADTEST_WORKERS=20 LOADTEST_QPS=5 LOADTEST_DURATION=2m LOADTEST_FLAGS="-v"
 loadtest:
-	$(GO) run ./cmd/loadtest $(LOADTEST_FLAGS) "$(LOADTEST_ENDPOINT)"
+	$(GO) run ./cmd/loadtest -workers=$(LOADTEST_WORKERS) -qps=$(LOADTEST_QPS) -duration=$(LOADTEST_DURATION) $(LOADTEST_FLAGS) "$(LOADTEST_ENDPOINT)"
 
 # Synchronise server.json version fields with version/VERSION
 update-json-version:
@@ -130,7 +134,7 @@ help:
 	@echo "  run-http                - Run StreamableHTTP server locally on port 8080"
 	@echo "  run-http-secure         - Run StreamableHTTP server with security settings"
 	@echo "  docker-run-http         - Run StreamableHTTP server in Docker on port 8080"
-	@echo "  loadtest                - Run a load test (optional: LOADTEST_ENDPOINT=<URL> LOADTEST_FLAGS='<flags>')"
+	@echo "  loadtest                - Run a load test (optional: LOADTEST_ENDPOINT, LOADTEST_WORKERS, LOADTEST_QPS, LOADTEST_DURATION, LOADTEST_FLAGS)"
 	@echo "  update-json-version     - Update server.json to match version/VERSION"
 	@echo "  update-gemini-version   - Update gemini-extension.json to match version/VERSION"
 	@echo "  cleanup-test-containers - Stop and remove all test containers"
