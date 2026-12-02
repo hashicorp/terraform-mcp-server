@@ -50,7 +50,7 @@ test-e2e-official-public-registry:
 # Run hcpt tests
 # Usage: make test-hcpt RUN=TestWorkspace
 test-hcpt:
-	$(GO) test -v ./test/terraform/... -run "$(RUN)"
+	$(GO) test -v -count=1 ./test/terraform/... -run "$(RUN)"
 
 # Clean build artifacts
 clean:
