@@ -31,6 +31,7 @@ automation and interaction capabilities for Infrastructure as Code (IaC) develop
 <a href="#usage-with-opencode">OpenCode</a>
 </td>
 <td width="33%" valign="top">
+<a href="#download-a-binary">Download a binary</a><br>
 <a href="#install-from-source">Install from source</a><br>
 <a href="#building-the-docker-image-locally">Building the Docker Image locally</a><br>
 <a href="#transport-support">Transport Support</a><br>
@@ -129,7 +130,7 @@ automation and interaction capabilities for Infrastructure as Code (IaC) develop
 | `MCP_RATE_LIMIT_SESSION` | Per-session rate limit (format: `rps:burst`) | `5:10` |
 | `MCP_ORGANIZATION_ALLOWLIST` | CSV list of HCP Terraform organization names allowed to access the HTTP server | `""` (empty) |
 | `MCP_FORWARD_CLIENT_IP` | Forward the client IP to HCP Terraform / TFE via `X-Forwarded-For`. Set to `true` to enable | `false` |
-| `MCP_REMOTE_IP_METHOD` | How the client IP is sourced when forwarding is enabled: `RemoteAddr` (direct connection only), `X-Real-IP`, or `X-Forwarded-For` | `RemoteAddr` |
+| `MCP_REMOTE_IP_METHOD` | How the client IP is sourced for security event logs and, when forwarding is enabled, for `X-Forwarded-For`: `RemoteAddr` (direct connection only), `X-Real-IP`, or `X-Forwarded-For` | `RemoteAddr` |
 | `MCP_XFF_TRUSTED_HOPS` | Number of trusted proxy hops counted from the right of the `X-Forwarded-For` chain. Only used when `MCP_REMOTE_IP_METHOD=X-Forwarded-For` | `0` |
 | `MCP_PPROF_ADDR` | Address to serve Go pprof profiling endpoints on, like `127.0.0.1:6060`. Off when unset. See [Profiling](#profiling) | `""` (empty) |
 | `ENABLE_TF_OPERATIONS` | Enable tools that require explicit approval | `false` |
@@ -180,7 +181,7 @@ More about using MCP server tools in VS Code's [agent mode documentation](https:
           "--rm",
           "-e", "TFE_TOKEN=${input:tfe_token}",
           "-e", "TFE_ADDRESS=${input:tfe_address}",
-          "hashicorp/terraform-mcp-server:1.4.1"
+          "hashicorp/terraform-mcp-server:1.5.0"
         ]
       }
     },
@@ -242,7 +243,7 @@ Optionally, you can add a similar example (i.e. without the mcp key) to a file c
         "--rm",
         "-e", "TFE_TOKEN=${input:tfe_token}",
         "-e", "TFE_ADDRESS=${input:tfe_address}",
-        "hashicorp/terraform-mcp-server:1.4.1"
+        "hashicorp/terraform-mcp-server:1.5.0"
       ]
     }
   },
@@ -307,7 +308,7 @@ Add this to your Cursor config (`~/.cursor/mcp.json`) or via Settings → Cursor
         "--rm",
         "-e", "TFE_ADDRESS=<<PASTE_TFE_ADDRESS_HERE>>",
         "-e", "TFE_TOKEN=<<PASTE_TFE_TOKEN_HERE>>",
-        "hashicorp/terraform-mcp-server:1.4.1"
+        "hashicorp/terraform-mcp-server:1.5.0"
       ]
     }
   }
@@ -357,7 +358,7 @@ More about using MCP server tools in Claude Desktop [user documentation](https:/
         "--rm",
         "-e", "TFE_ADDRESS=<<PASTE_TFE_ADDRESS_HERE>>",
         "-e", "TFE_TOKEN=<<PASTE_TFE_TOKEN_HERE>>",
-        "hashicorp/terraform-mcp-server:1.4.1"
+        "hashicorp/terraform-mcp-server:1.5.0"
       ]
     }
   }
@@ -478,7 +479,7 @@ More about using and adding MCP servers tools in Bob IDE or Shell [Using MCP in 
         "--rm",
         "-e", "TFE_ADDRESS=<<PASTE_TFE_ADDRESS_HERE>>",
         "-e", "TFE_TOKEN=<<PASTE_TFE_TOKEN_HERE>>",
-        "hashicorp/terraform-mcp-server:1.4.1"
+        "hashicorp/terraform-mcp-server:1.5.0"
       ],
       "disabled": false
     }
@@ -530,7 +531,7 @@ More about using and adding MCP servers in OpenCode [user documentation](https:/
           "--rm",
           "-e", "TFE_ADDRESS",
           "-e", "TFE_TOKEN",
-          "hashicorp/terraform-mcp-server:1.4.1"
+          "hashicorp/terraform-mcp-server:1.5.0"
         ],
         "environment": {
           "TFE_ADDRESS": "{env:TFE_ADDRESS}",
@@ -570,6 +571,26 @@ More about using and adding MCP servers in OpenCode [user documentation](https:/
 ### Kubernetes (Helm)
 
 A Helm chart for deploying the server on Kubernetes is available under [`helm/terraform-mcp-server`](helm/terraform-mcp-server/README.md).
+
+## Download a binary
+
+Prebuilt binaries for Linux, macOS, Windows, FreeBSD and Solaris are published on [releases.hashicorp.com](https://releases.hashicorp.com/terraform-mcp-server/), along with signed SHA256 checksums. Release metadata is also available as JSON:
+
+```text
+https://releases.hashicorp.com/terraform-mcp-server/index.json
+https://releases.hashicorp.com/terraform-mcp-server/{version}/index.json
+```
+
+Release artifacts use these URL patterns:
+
+```text
+https://releases.hashicorp.com/terraform-mcp-server/{version}/terraform-mcp-server_{version}_{os}_{arch}.zip
+https://releases.hashicorp.com/terraform-mcp-server/{version}/terraform-mcp-server_{version}_SHA256SUMS
+https://releases.hashicorp.com/terraform-mcp-server/{version}/terraform-mcp-server_{version}_SHA256SUMS.sig
+https://releases.hashicorp.com/terraform-mcp-server/{version}/terraform-mcp-server_{version}_SHA256SUMS.{key-id}.sig
+```
+
+The version does not include a `v` prefix. Use the version-specific `index.json` to find the available operating systems, architectures, and signature filenames. Verify the downloaded archive, unzip it, and either move the binary onto your `PATH` or configure your MCP client with its full path.
 
 ## Install from source
 
@@ -711,6 +732,23 @@ When a tool fails because of an HCP Terraform, TFE or public registry API respon
 Other failures, like network errors or validation errors from the API, don't get a code.
 
 These are normal tool results, so the HTTP status is still `200`. A missing token doesn't get a code since it fails before calling the API. To reject requests without a token with an HTTP `401`, set `MCP_REQUIRE_TOKEN=true`.
+
+## Security Events
+
+Rejected requests are logged as a warning with the message `security event` and `component: mcp-security`, so they can be filtered on fields instead of log text:
+
+```json
+{"level":"warning","msg":"security event","component":"mcp-security","event":"invalid_token","request_id":"6f1c...","client_ip":"203.0.113.9","reason":"Terraform token is unauthorized"}
+```
+
+| `event` | When |
+|---------|------|
+| `missing_token` | No bearer token when `MCP_REQUIRE_TOKEN` or the organization allowlist needs one |
+| `invalid_token` | HCP Terraform rejected the token, before or during a tool call |
+| `organization_not_allowed` | The organization allowlist blocked the request or the tool call |
+| `rate_limited` | The server's rate limit rejected the tool call |
+
+`tool`, `organization` and `reason` are included when known. The token is never logged. `client_ip` uses the same `MCP_REMOTE_IP_METHOD` setting as client IP forwarding, so behind a proxy, set it to `X-Forwarded-For` with the right `MCP_XFF_TRUSTED_HOPS` to log the real client.
 
 ## Available Resources
 
@@ -875,7 +913,7 @@ docker run -p 8080:8080 \
   -e MCP_ALLOWED_ORIGINS=https://ide.company.com \
   -e MCP_ORGANIZATION_ALLOWLIST=team-alpha,team-beta \
   -v /path/to/certs:/certs \
-  hashicorp/terraform-mcp-server:1.4.1
+  hashicorp/terraform-mcp-server:1.5.0
 ```
 
 Users then connect with their individual tokens passed via headers, enabling per-user RBAC enforcement.
@@ -917,7 +955,7 @@ tls: failed to verify certificate: x509: certificate signed by unknown authority
 docker run -i --rm \
   -v /path/to/corporate-ca.pem:/etc/ssl/certs/corporate-ca.pem \
   -e SSL_CERT_FILE=/etc/ssl/certs/corporate-ca.pem \
-  hashicorp/terraform-mcp-server:1.4.1
+  hashicorp/terraform-mcp-server:1.5.0
 ```
 
 For MCP client configurations:
@@ -933,7 +971,7 @@ For MCP client configurations:
         "-v", "/path/to/corporate-ca.pem:/etc/ssl/certs/corporate-ca.pem",
         "-e", "SSL_CERT_FILE=/etc/ssl/certs/corporate-ca.pem",
         "-e", "TFE_TOKEN=<>",
-        "hashicorp/terraform-mcp-server:1.4.1"
+        "hashicorp/terraform-mcp-server:1.5.0"
       ]
     }
   }
@@ -963,9 +1001,12 @@ terraform-mcp-server stdio
 | `make docker-build` | Build Docker image |
 | `make run-http` | Run HTTP server locally |
 | `make docker-run-http` | Run HTTP server in Docker |
+| `make loadtest` | Run a load test against an existing StreamableHTTP server |
 | `make test-http` | Test HTTP health endpoint |
 | `make clean` | Remove build artifacts |
 | `make help` | Show all available commands |
+
+`make loadtest`  defaults to 2 workers, 2 requests per second per worker, and a 30-second duration. Override these with `LOADTEST_WORKERS`, `LOADTEST_QPS`, and `LOADTEST_DURATION`; use `LOADTEST_FLAGS` for additional flags such as `-v`. 
 
 ## Contributing
 
