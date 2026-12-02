@@ -14,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform-mcp-server/pkg/toolsets"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	log "github.com/sirupsen/logrus"
 )
 
 // serverConfig holds server settings, set via Options like WithMiddlewares
@@ -22,9 +23,18 @@ type serverConfig struct {
 	mcpOpts     mcp.ServerOptions
 	middlewares []mcp.Middleware
 	onSession   []func(context.Context, *mcp.ServerSession)
+	// securityLogger logs security events. It's the logrus logger so every
+	// event has the same shape, with component mcp-security instead of the
+	// official logger's component mcp-official.
+	securityLogger *log.Logger
 }
 
 type Option func(*serverConfig)
+
+// cacheTTL is how long clients can cache our list results, server/discover and
+// resource reads. The lists only change on deploy and the resources are public
+// docs, so it's the same for everyone.
+const cacheTTL = time.Hour
 
 // WithOnSession registers fn to run once per session, right after the client
 // finishes MCP initialization ("notifications/initialized"). fn is called
@@ -33,6 +43,14 @@ type Option func(*serverConfig)
 func WithOnSession(fn func(context.Context, *mcp.ServerSession)) Option {
 	return func(cfg *serverConfig) {
 		cfg.onSession = append(cfg.onSession, fn)
+	}
+}
+
+// WithSecurityLogger sets the logger security events from the server's own
+// middleware are written to.
+func WithSecurityLogger(logger *log.Logger) Option {
+	return func(cfg *serverConfig) {
+		cfg.securityLogger = logger
 	}
 }
 
@@ -55,6 +73,10 @@ func NewServer(version, instructions string, heartbeatInterval time.Duration, lo
 	for _, opt := range opts {
 		opt(cfg)
 	}
+	cfg.mcpOpts.SetCacheable = func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) {
+		c.TTLMs = int(cacheTTL.Milliseconds())
+		c.CacheScope = "public"
+	}
 
 	if len(cfg.onSession) > 0 {
 		cfg.mcpOpts.InitializedHandler = func(ctx context.Context, req *mcp.InitializedRequest) {
@@ -71,7 +93,7 @@ func NewServer(version, instructions string, heartbeatInterval time.Duration, lo
 	// APIErrors goes last so it's closest to the tools and labels the result
 	// before it's passed back out through the other middlewares.
 	middlewares := append([]mcp.Middleware{}, cfg.middlewares...)
-	svr.AddReceivingMiddleware(append(middlewares, middleware.APIErrors())...)
+	svr.AddReceivingMiddleware(append(middlewares, middleware.APIErrors(cfg.securityLogger))...)
 
 	tools.RegisterTools(svr, logger, filter)
 	resources.RegisterResources(svr, logger)
