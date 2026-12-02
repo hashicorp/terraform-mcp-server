@@ -1,5 +1,9 @@
 # Unreleased
 
+FEATURES
+
+* [New Tool] `get_plan_redacted` Lists what a plan changes: action and address for each resource and output, counts per action, and resource drift. Never returns attribute values. Reads the redacted JSON plan, so unlike `get_plan_json_output` it doesn't need workspace admin access. Accepts `run_id` or `plan_id`. [627](https://github.com/hashicorp/terraform-mcp-server/pull/627)
+
 IMPROVEMENTS
 
 * Helm chart runs the server with secure defaults: non-root user 65532, read-only root filesystem, no privilege escalation, all capabilities dropped and the RuntimeDefault seccomp profile. [663](https://github.com/hashicorp/terraform-mcp-server/pull/663)
