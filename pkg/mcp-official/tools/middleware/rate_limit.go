@@ -12,7 +12,8 @@ import (
 )
 
 // RateLimit is the go-sdk equivalent of client.RateLimitMiddleware.Middleware():
-// it enforces the same global and per-session limits via the shared rl.
+// it enforces the same global and per-session limits via the shared rl, or the
+// per-client limit when there is no session (stateless mode).
 func RateLimit(rl *tfeclient.RateLimitMiddleware) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {

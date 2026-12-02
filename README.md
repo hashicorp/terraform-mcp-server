@@ -127,7 +127,7 @@ automation and interaction capabilities for Infrastructure as Code (IaC) develop
 | `MCP_TLS_CERT_FILE` | Path to TLS cert file, required for non-localhost deployment (e.g. `/path/to/cert.pem`) | `""` (empty) |
 | `MCP_TLS_KEY_FILE` |  Path to TLS key file, required for non-localhost deployment (e.g. `/path/to/key.pem`)| `""` (empty) |
 | `MCP_RATE_LIMIT_GLOBAL` | Global rate limit (format: `rps:burst`) | `10:20` |
-| `MCP_RATE_LIMIT_SESSION` | Per-session rate limit (format: `rps:burst`) | `5:10` |
+| `MCP_RATE_LIMIT_SESSION` | Per-session rate limit (format: `rps:burst`). In stateless mode it applies per client instead, keyed on the token, or the client IP when there is no token | `5:10` |
 | `MCP_ORGANIZATION_ALLOWLIST` | CSV list of HCP Terraform organization names allowed to access the HTTP server | `""` (empty) |
 | `MCP_FORWARD_CLIENT_IP` | Forward the client IP to HCP Terraform / TFE via `X-Forwarded-For`. Set to `true` to enable | `false` |
 | `MCP_REMOTE_IP_METHOD` | How the client IP is sourced for security event logs and, when forwarding is enabled, for `X-Forwarded-For`: `RemoteAddr` (direct connection only), `X-Real-IP`, or `X-Forwarded-For` | `RemoteAddr` |

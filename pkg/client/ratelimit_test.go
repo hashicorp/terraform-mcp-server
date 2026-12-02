@@ -5,11 +5,17 @@ package client
 
 import (
 	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	log "github.com/sirupsen/logrus"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/time/rate"
 )
 
@@ -126,4 +132,144 @@ func TestLoadRateLimitConfigFromEnvWithCustomValues(t *testing.T) {
 	if config.PerSessionBurst != 16 {
 		t.Errorf("Expected session burst of 16, got %d", config.PerSessionBurst)
 	}
+}
+
+func withToken(token string) context.Context {
+	return context.WithValue(context.Background(), contextKey(TerraformToken), token)
+}
+
+// Stateless requests have no session, so each token gets its own bucket, and a
+// client that's over its limit doesn't use up the global one.
+func TestClientRateLimit(t *testing.T) {
+	logger, hook := securityTestLogger()
+	limiter := NewRateLimitMiddleware(RateLimitConfig{
+		GlobalLimit: rate.Every(time.Hour), GlobalBurst: 3,
+		PerSessionLimit: rate.Every(time.Hour), PerSessionBurst: 1,
+	}, logger)
+
+	a, b, c := withToken("token-a"), withToken("token-b"), withToken("token-c")
+
+	require.NoError(t, limiter.Allow(a, "", "list_runs"))
+	err := limiter.Allow(a, "", "list_runs")
+	require.EqualError(t, err, "rate limit exceeded: too many requests from this client")
+	require.Error(t, limiter.Allow(a, "", "list_runs"))
+
+	// a's rejected calls didn't touch the global limit, so b and c still fit
+	require.NoError(t, limiter.Allow(b, "", "list_runs"))
+	require.NoError(t, limiter.Allow(c, "", "list_runs"))
+	require.EqualError(t, limiter.Allow(withToken("token-d"), "", "list_runs"), "rate limit exceeded: too many requests globally")
+
+	events := securityEvents(hook)
+	require.Len(t, events, 3)
+	assert.Equal(t, "client rate limit exceeded", events[0]["reason"])
+	assert.Equal(t, "global rate limit exceeded", events[2]["reason"])
+}
+
+func TestClientKey(t *testing.T) {
+	t.Run("hashes the token", func(t *testing.T) {
+		key := clientKey(withToken("secret-token"))
+		assert.True(t, strings.HasPrefix(key, "token:"))
+		assert.NotContains(t, key, "secret-token", "the token itself shouldn't be kept")
+		assert.Equal(t, key, clientKey(withToken(" secret-token ")), "surrounding spaces are ignored")
+		assert.NotEqual(t, key, clientKey(withToken("other-token")))
+	})
+
+	t.Run("falls back to the client ip", func(t *testing.T) {
+		ctx := context.WithValue(context.Background(), securityClientIPKey, "203.0.113.9")
+		assert.Equal(t, "ip:203.0.113.9", clientKey(ctx))
+	})
+
+	t.Run("empty when there's nothing to go on", func(t *testing.T) {
+		assert.Empty(t, clientKey(context.Background()))
+	})
+}
+
+func TestSessionsDontUseClientLimiters(t *testing.T) {
+	logger, _ := securityTestLogger()
+	limiter := NewRateLimitMiddleware(RateLimitConfig{
+		GlobalLimit: rate.Inf, GlobalBurst: 1,
+		PerSessionLimit: rate.Every(time.Hour), PerSessionBurst: 1,
+	}, logger)
+
+	ctx := withToken("token-a")
+	require.NoError(t, limiter.Allow(ctx, "session-1", "list_runs"))
+	require.EqualError(t, limiter.Allow(ctx, "session-1", "list_runs"), "rate limit exceeded: too many requests from this session")
+	assert.Empty(t, limiter.clientLimiters)
+}
+
+func TestIdleClientLimitersAreDropped(t *testing.T) {
+	logger, _ := securityTestLogger()
+	limiter := NewRateLimitMiddleware(RateLimitConfig{
+		GlobalLimit: rate.Inf, GlobalBurst: 1,
+		PerSessionLimit: 5, PerSessionBurst: 10,
+	}, logger)
+	now := time.Now()
+	limiter.now = func() time.Time { return now }
+
+	require.NoError(t, limiter.Allow(withToken("token-a"), "", "list_runs"))
+	now = now.Add(limiter.clientIdleTTL / 2)
+	require.NoError(t, limiter.Allow(withToken("token-b"), "", "list_runs"))
+	require.Len(t, limiter.clientLimiters, 2)
+
+	// a has been idle for the full ttl, b for half of it
+	now = now.Add(limiter.clientIdleTTL / 2)
+	require.NoError(t, limiter.Allow(withToken("token-c"), "", "list_runs"))
+	assert.Len(t, limiter.clientLimiters, 2)
+	assert.NotContains(t, limiter.clientLimiters, clientKey(withToken("token-a")))
+}
+
+func TestIdleTTL(t *testing.T) {
+	assert.Equal(t, 10*time.Minute, idleTTL(5, 10), "short refill uses the minimum")
+	assert.Equal(t, 1000*time.Second, idleTTL(0.1, 100), "slow refill keeps limiters until they'd be full again")
+	assert.Equal(t, 10*time.Minute, idleTTL(rate.Inf, 1))
+}
+
+func TestClientRateLimitConcurrent(t *testing.T) {
+	logger, _ := securityTestLogger()
+	limiter := NewRateLimitMiddleware(RateLimitConfig{
+		GlobalLimit: rate.Inf, GlobalBurst: 1,
+		PerSessionLimit: rate.Every(time.Hour), PerSessionBurst: 5,
+	}, logger)
+
+	// 20 clients each send 10 calls at once, so each should get exactly its burst of 5
+	var wg sync.WaitGroup
+	var allowed [20]atomic.Int32
+	for client := range allowed {
+		ctx := withToken(fmt.Sprintf("token-%d", client))
+		for range 10 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if limiter.Allow(ctx, "", "list_runs") == nil {
+					allowed[client].Add(1)
+				}
+			}()
+		}
+	}
+	wg.Wait()
+
+	for client := range allowed {
+		assert.Equal(t, int32(5), allowed[client].Load(), "client %d", client)
+	}
+	assert.Len(t, limiter.clientLimiters, 20)
+}
+
+func TestClientLimitersAreCapped(t *testing.T) {
+	logger, _ := securityTestLogger()
+	limiter := NewRateLimitMiddleware(RateLimitConfig{
+		GlobalLimit: rate.Inf, GlobalBurst: 1,
+		PerSessionLimit: rate.Every(time.Hour), PerSessionBurst: 1,
+	}, logger)
+
+	for i := range maxClientLimiters {
+		require.NoError(t, limiter.Allow(withToken(fmt.Sprintf("token-%d", i)), "", "list_runs"))
+	}
+
+	// a flood of made up tokens can't grow the map past the cap, those calls
+	// just fall back to the global limit
+	require.NoError(t, limiter.Allow(withToken("one-too-many"), "", "list_runs"))
+	assert.Len(t, limiter.clientLimiters, maxClientLimiters)
+
+	// clients that already have a limiter are still limited
+	require.Error(t, limiter.Allow(withToken("token-0"), "", "list_runs"))
 }
