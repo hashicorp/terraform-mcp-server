@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/hashicorp/terraform-mcp-server/pkg/logging"
 	"github.com/hashicorp/terraform-mcp-server/pkg/mcp-official/resources"
 	"github.com/hashicorp/terraform-mcp-server/pkg/mcp-official/tools"
 	"github.com/hashicorp/terraform-mcp-server/pkg/mcp-official/tools/middleware"
@@ -31,9 +32,8 @@ type serverConfig struct {
 
 type Option func(*serverConfig)
 
-// cacheTTL is how long clients can cache our list results, server/discover and
-// resource reads. The lists only change on deploy and the resources are public
-// docs, so it's the same for everyone.
+// cacheTTL is how long clients can cache list results, server/discover and
+// resource reads. Tool lists are private and the other results are public
 const cacheTTL = time.Hour
 
 // WithOnSession registers fn to run once per session, right after the client
@@ -73,9 +73,14 @@ func NewServer(version, instructions string, heartbeatInterval time.Duration, lo
 	for _, opt := range opts {
 		opt(cfg)
 	}
-	cfg.mcpOpts.SetCacheable = func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) {
+	cfg.mcpOpts.SetCacheable = func(_ context.Context, req mcp.Request, c *mcp.Cacheable) {
 		c.TTLMs = int(cacheTTL.Milliseconds())
 		c.CacheScope = "public"
+
+		if _, ok := req.(*mcp.ListToolsRequest); ok {
+			// Tool visibility depends on whether the caller has a Terraform token
+			c.CacheScope = "private"
+		}
 	}
 
 	if len(cfg.onSession) > 0 {
@@ -87,7 +92,11 @@ func NewServer(version, instructions string, heartbeatInterval time.Duration, lo
 		}
 	}
 
-	svr := mcp.NewServer(&mcp.Implementation{Name: "terraform-mcp-official", Version: version}, &cfg.mcpOpts)
+	// Always hide tools that need a Terraform token from users who dont have it
+	// Added last so it is the innermost middleware and sees the final list
+	cfg.middlewares = append(cfg.middlewares, middleware.TFEToolVisibility(logging.WrapSlog(logger)))
+
+	svr := mcp.NewServer(&mcp.Implementation{Name: "terraform-mcp-server", Version: version}, &cfg.mcpOpts)
 
 	// TODO - Must attach after construction - AddReceivingMiddleware isn't a ServerOptions field.
 	// APIErrors goes last so it's closest to the tools and labels the result
