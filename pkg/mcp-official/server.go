@@ -32,9 +32,8 @@ type serverConfig struct {
 
 type Option func(*serverConfig)
 
-// cacheTTL is how long clients can cache our list results, server/discover and
-// resource reads. The lists only change on deploy and the resources are public
-// docs, so it's the same for everyone.
+// cacheTTL is how long clients can cache list results, server/discover and
+// resource reads. Tool lists are private and the other results are public
 const cacheTTL = time.Hour
 
 // WithOnSession registers fn to run once per session, right after the client

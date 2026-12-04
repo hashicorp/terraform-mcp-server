@@ -22,10 +22,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The official go-sdk server is the default, so it runs with no flag
+          # Official SDK, stateful
           - sdk: official
             official_enabled: ""
-          # Rollback path, remove once the legacy server is removed
+
+          # Official SDK, stateless
+          - sdk: official
+            official_enabled: ""
+            session_mode: stateless
+
+          # Legacy rollback path, stateful
           - sdk: mark3labs
             official_enabled: "false"
 
