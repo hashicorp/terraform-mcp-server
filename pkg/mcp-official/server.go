@@ -74,9 +74,14 @@ func NewServer(version, instructions string, heartbeatInterval time.Duration, lo
 	for _, opt := range opts {
 		opt(cfg)
 	}
-	cfg.mcpOpts.SetCacheable = func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) {
+	cfg.mcpOpts.SetCacheable = func(_ context.Context, req mcp.Request, c *mcp.Cacheable) {
 		c.TTLMs = int(cacheTTL.Milliseconds())
 		c.CacheScope = "public"
+
+		if _, ok := req.(*mcp.ListToolsRequest); ok {
+			// Tool visibility depends on whether the caller has a Terraform token
+			c.CacheScope = "private"
+		}
 	}
 
 	if len(cfg.onSession) > 0 {
