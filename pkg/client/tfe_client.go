@@ -252,3 +252,22 @@ func terraformTokenForRequest(ctx context.Context, terraformAddress string, logg
 	logger.Debug("Using TFE_TOKEN from credentials.tfrc.json")
 	return token, nil
 }
+
+// HasTerraformToken reports whether a Terraform token is available for this
+// request. It checks the same sources, in the same order, as
+// CreateTfeClientForSession (request context, TFE_TOKEN, credentials.tfrc.json)
+// but does not build a client or call the TFE API.
+func HasTerraformToken(ctx context.Context, logger *log.Logger) bool {
+	if token, _ := ctx.Value(contextKey(TerraformToken)).(string); token != "" {
+		return true
+	}
+	if utils.GetEnv(TerraformToken, "") != "" {
+		return true
+	}
+	address, _ := ctx.Value(contextKey(TerraformAddress)).(string)
+	if address == "" {
+		address = utils.GetEnv(TerraformAddress, DefaultTerraformAddress)
+	}
+	token, err := ReadCredentialsFile(extractHostname(address), logger)
+	return err == nil && token != ""
+}

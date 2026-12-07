@@ -18,9 +18,11 @@ import (
 	"time"
 
 	"github.com/hashicorp/go-tfe"
+	tfeclient "github.com/hashicorp/terraform-mcp-server/pkg/client"
 	"github.com/hashicorp/terraform-mcp-server/pkg/mcp-official/tools/middleware"
 	"github.com/hashicorp/terraform-mcp-server/pkg/toolsets"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -175,7 +177,10 @@ func TestCacheHints(t *testing.T) {
 
 	tools, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	assert.Equal(t, want, tools.Cacheable, "tools/list")
+	assert.Equal(t, mcp.Cacheable{
+		TTLMs:      int(cacheTTL.Milliseconds()),
+		CacheScope: "private",
+	}, tools.Cacheable, "tools/list")
 
 	resources, err := session.ListResources(t.Context(), nil)
 	require.NoError(t, err)
@@ -225,4 +230,138 @@ func TestCacheHints(t *testing.T) {
 		defer mu.Unlock()
 		assert.Equal(t, 1, seen["tools/list"])
 	})
+}
+
+func TestToolListCacheScopeWithAndWithoutToken(t *testing.T) {
+	// Keep the test independent of local Terraform credentials.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("TFE_ADDRESS", "")
+	t.Setenv("TFE_TOKEN", "")
+
+	svr := NewServer(
+		"test",
+		"",
+		0,
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		toolsets.NewToolsetFilter([]string{toolsets.Registry, toolsets.Terraform}),
+	)
+
+	listTools := func() *mcp.ListToolsResult {
+		t.Helper()
+
+		serverTransport, clientTransport := mcp.NewInMemoryTransports()
+		serverSession, err := svr.Connect(t.Context(), serverTransport, nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = serverSession.Close() })
+
+		clientSession, err := mcp.NewClient(
+			&mcp.Implementation{Name: "test-client", Version: "1"},
+			nil,
+		).Connect(t.Context(), clientTransport, nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = clientSession.Close() })
+
+		result, err := clientSession.ListTools(t.Context(), nil)
+		require.NoError(t, err)
+		return result
+	}
+
+	hasTool := func(result *mcp.ListToolsResult, name string) bool {
+		for _, tool := range result.Tools {
+			if tool.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+
+	wantCache := mcp.Cacheable{
+		TTLMs:      int(cacheTTL.Milliseconds()),
+		CacheScope: "private",
+	}
+
+	withoutToken := listTools()
+	assert.False(t, hasTool(withoutToken, "list_workspaces"))
+	assert.Equal(t, wantCache, withoutToken.Cacheable)
+
+	// A placeholder is sufficient: tool visibility checks token presence,
+	// not whether the token is valid.
+	t.Setenv("TFE_TOKEN", "test-token")
+	withToken := listTools()
+	assert.True(t, hasTool(withToken, "list_workspaces"))
+	assert.Equal(t, wantCache, withToken.Cacheable)
+}
+
+func TestToolListVisibilityWithBearerToken(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("TFE_TOKEN", "")
+
+	logger := log.New()
+	logger.SetOutput(io.Discard)
+
+	svr := NewServer(
+		"test", "", 0,
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		toolsets.NewToolsetFilter([]string{toolsets.Registry, toolsets.Terraform}),
+	)
+
+	handler := mcp.NewStreamableHTTPHandler(
+		func(*http.Request) *mcp.Server { return svr },
+		&mcp.StreamableHTTPOptions{Stateless: true},
+	)
+	server := httptest.NewServer(tfeclient.TerraformContextMiddleware(logger)(handler))
+	t.Cleanup(server.Close)
+
+	for _, tc := range []struct {
+		name          string
+		authorization string
+		wantWorkspace bool
+	}{
+		{name: "without token"},
+		{name: "with bearer token", authorization: "Bearer test-token", wantWorkspace: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL, strings.NewReader(body))
+			require.NoError(t, err)
+
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			req.Header.Set("MCP-Protocol-Version", "2026-07-28")
+			req.Header.Set("Mcp-Method", "tools/list")
+			if tc.authorization != "" {
+				req.Header.Set("Authorization", tc.authorization)
+			}
+
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+
+			raw, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			_, data, found := strings.Cut(string(raw), "data: ")
+			require.True(t, found, "no SSE data in %q", raw)
+
+			var envelope struct {
+				Result *mcp.ListToolsResult `json:"result"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(data), &envelope))
+			require.NotNil(t, envelope.Result)
+
+			names := make([]string, 0, len(envelope.Result.Tools))
+			for _, tool := range envelope.Result.Tools {
+				names = append(names, tool.Name)
+			}
+			if tc.wantWorkspace {
+				require.Contains(t, names, "list_workspaces")
+			} else {
+				require.NotContains(t, names, "list_workspaces")
+			}
+			require.Equal(t, "private", envelope.Result.CacheScope)
+			require.Equal(t, int(cacheTTL.Milliseconds()), envelope.Result.TTLMs)
+		})
+	}
 }
