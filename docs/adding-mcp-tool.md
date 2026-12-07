@@ -3,8 +3,8 @@
 [Back to the contribution guide](../CONTRIBUTING.md)
 
 > [!IMPORTANT]
-> These paths describe the repository before the official SDK migration and
-> planned 2.0 refactor are complete. Check current code and open pull requests
+> The official SDK server is the default. These paths describe the repository
+> before the planned 2.0 refactor. Check current code and open pull requests
 > before starting.
 
 ## Before writing code
@@ -29,9 +29,9 @@ agreement before implementing it.
 | HCP Terraform or Terraform Enterprise | `pkg/mcp-official/tools/tfe/` |
 | Terraform Search | `pkg/mcp-official/tools/search/` |
 
-Use `github.com/modelcontextprotocol/go-sdk/mcp` for new tools. Do not add a new
-Mark3Labs implementation unless maintainers request migration compatibility
-work.
+Use `github.com/modelcontextprotocol/go-sdk/mcp` for new tools. The Mark3Labs
+server is a temporary rollback path: do not add new behavior to it. Change it
+only for a focused compatibility fix approved by maintainers.
 
 Read a nearby tool and its test before adding files. Follow its naming,
 response, error, and registration patterns.

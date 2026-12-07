@@ -1,7 +1,11 @@
 # Contributing to Terraform MCP Server
 
 > [!IMPORTANT]
-> **Pre-refactor guidance:** This guide describes the repository before the official MCP Go SDK migration and planned 2.0 refactor are complete. Paths, commands, and environment variables may change. Review the [refactoring plan](https://github.com/hashicorp/proj-terraform-mcp-server/pull/3) and open pull requests before starting.
+> **Pre-refactor guidance:** The official MCP Go SDK server is now the default,
+> but the legacy rollback path remains while the planned 2.0 refactor is
+> pending. Paths, commands, and environment variables may change. Review the
+> [refactoring plan](https://github.com/hashicorp/proj-terraform-mcp-server/pull/3)
+> and open pull requests before starting.
 >
 > The refactoring plan may only be accessible to HashiCorp contributors. In
 > summary, the refactor will move application code from `pkg/` to `internal/`,
@@ -64,7 +68,7 @@ Do not report vulnerabilities in a public issue. Follow the
 
 | Dependency | Version | Required for |
 | --- | --- | --- |
-| Go | `1.26.10` | Build and tests |
+| Go | `1.26.11` | Build and tests |
 | Git | Current supported release | Source control |
 | Make | Current supported release | Build and test commands |
 | Docker | Current supported release | Images and end-to-end tests |
@@ -252,8 +256,8 @@ review.
 
 | Change | Command |
 | --- | --- |
-| Public Registry or transport behavior | `make test-e2e` |
-| Official SDK public Registry behavior | `make test-e2e-official-public-registry` |
+| Official SDK Registry or transport behavior | `make test-e2e` |
+| Legacy rollback compatibility | `make test-e2e-legacy` |
 | HCP Terraform tool behavior | `make test-hcpt RUN=TestName` |
 | Docker image | `make docker-build` |
 | Helm chart | `helm lint helm/terraform-mcp-server` |

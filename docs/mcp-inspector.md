@@ -15,18 +15,18 @@ Build the current server:
 make build
 ```
 
-Public Registry tools need no credentials. For an authenticated tool, export a
-least-privileged test token from an approved secret store. Do not put tokens in
-commands, Inspector screenshots, or pull request descriptions.
+Public Registry tools need no credentials. The server hides authenticated tools
+from `tools/list` when no Terraform token is available. For stdio, export a
+least-privileged `TFE_TOKEN` before launching Inspector. For Streamable HTTP,
+configure an `Authorization: Bearer` header in Inspector. Do not put tokens in
+commands, screenshots, or pull request descriptions.
 
 ## Use the web interface
 
-During the official SDK migration, launch Inspector against the official stdio
-server with:
+Launch Inspector against the default official stdio server:
 
 ```shell
-TF_X_OFFICIAL_SDK_ENABLED=true \
-  npx @modelcontextprotocol/inspector \
+npx @modelcontextprotocol/inspector \
   ./bin/terraform-mcp-server stdio
 ```
 
@@ -49,8 +49,7 @@ use a disposable resource and verify the effect in the test organization.
 Check registration and schema portability:
 
 ```shell
-TF_X_OFFICIAL_SDK_ENABLED=true \
-  npx @modelcontextprotocol/inspector --cli \
+npx @modelcontextprotocol/inspector --cli \
   ./bin/terraform-mcp-server stdio \
   --method tools/list \
   --strict
@@ -59,8 +58,7 @@ TF_X_OFFICIAL_SDK_ENABLED=true \
 Call one tool:
 
 ```shell
-TF_X_OFFICIAL_SDK_ENABLED=true \
-  npx @modelcontextprotocol/inspector --cli \
+npx @modelcontextprotocol/inspector --cli \
   ./bin/terraform-mcp-server stdio \
   --method tools/call \
   --tool-name your_tool_name \
@@ -74,22 +72,25 @@ Use `--format json` when you need machine-readable output.
 Start the server in one terminal:
 
 ```shell
-TF_X_OFFICIAL_SDK_ENABLED=true \
-  ./bin/terraform-mcp-server streamable-http \
+./bin/terraform-mcp-server streamable-http \
   --transport-host 127.0.0.1 \
   --transport-port 8080
 ```
 
-While the migration is active, connect Inspector to the official endpoint:
+Connect Inspector to the canonical endpoint:
 
 ```shell
 npx @modelcontextprotocol/inspector \
-  --server-url http://127.0.0.1:8080/mcp/official \
+  --server-url http://127.0.0.1:8080/mcp \
   --transport http
 ```
 
-Use `/mcp` when intentionally testing the legacy endpoint. The separate
-`/mcp/official` endpoint and `TF_X_OFFICIAL_SDK_ENABLED` flag are temporary.
+## Test the legacy rollback path
+
+Set `TF_X_OFFICIAL_SDK_ENABLED=false` when launching the stdio server or
+starting the Streamable HTTP server. Both implementations use `/mcp`. The old
+`/mcp/official` preview path remains only as a temporary compatibility alias;
+do not use it in new configurations or tests.
 
 ## What to verify
 

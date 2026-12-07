@@ -29,17 +29,16 @@ Each tool test runs against both Stdio and HTTP using a fresh MCP session.
 
 Docker must be running because the tests build and start the server image.
 
-Run the complete E2E suite:
+Run the E2E suite against the default official SDK server:
 
 ```bash
 make test-e2e
 ```
 
-Run public Registry tool tests over both Stdio and HTTP using the official SDK
-server:
+Run the same suite against the legacy rollback path:
 
 ```bash
-make test-e2e-official-public-registry
+make test-e2e-legacy
 ```
 
 Run all E2E tests directly:
