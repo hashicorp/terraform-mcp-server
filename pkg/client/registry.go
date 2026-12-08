@@ -104,6 +104,25 @@ func redactRetryURL(raw string) string {
 
 // CreateHTTPClient initializes a retryable HTTP client
 func CreateHTTPClient(insecureSkipVerify bool, logger *log.Logger) *http.Client {
+	return newRetryHTTPClient(insecureSkipVerify, logger, false)
+}
+
+// tfeRetryWait is how long we wait before retrying a failed HCPT/TFE call. it
+// goes up by this much each time, so the 3 retries wait 0.5s, 1s and 1.5s
+var tfeRetryWait = 500 * time.Millisecond
+
+// createTFEHTTPClient is CreateHTTPClient for HCPT/TFE. on top of 429s it also
+// retries 503s, plus network errors, 502s and 504s on requests that are safe to
+// send twice, but only a few times with a short wait, so an outage fails in a
+// few seconds instead of hanging
+//
+// we leave go-tfe's own server error retries off (see buildTFEConfig) since it
+// retries 30 times with a linear backoff, which ends up being about 6 minutes
+func createTFEHTTPClient(insecureSkipVerify bool, logger *log.Logger) *http.Client {
+	return newRetryHTTPClient(insecureSkipVerify, logger, true)
+}
+
+func newRetryHTTPClient(insecureSkipVerify bool, logger *log.Logger, retryServerErrors bool) *http.Client {
 	retryClient := retryablehttp.NewClient()
 	if logger == nil {
 		// Assign an untyped nil interface: a typed nil *logrus.Logger would
@@ -136,18 +155,60 @@ func CreateHTTPClient(insecureSkipVerify bool, logger *log.Logger) *http.Client 
 			resetAfterTime := time.Unix(resetAfterInt, 0)
 			return time.Until(resetAfterTime)
 		}
+		if retryServerErrors {
+			return time.Duration(attemptNum+1) * tfeRetryWait
+		}
 		return 0
 	}
 
 	retryClient.CheckRetry = func(ctx context.Context, resp *http.Response, err error) (bool, error) {
+		// Don't retry once the caller has given up
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
 		if resp != nil && resp.StatusCode == http.StatusTooManyRequests {
 			resetAfter := resp.Header.Get("x-ratelimit-reset")
 			return resetAfter != "", nil
 		}
+		if retryServerErrors {
+			// A 502, 504 or network error on a POST or PATCH might mean HCPT got
+			// the request and just didn't answer, so retrying could create a
+			// second run or workspace. A 503 means it didn't take the request.
+			safe, _ := ctx.Value(idempotentRequestKey{}).(bool)
+			if err != nil {
+				return safe, nil
+			}
+			switch resp.StatusCode {
+			case http.StatusServiceUnavailable:
+				return true, nil
+			case http.StatusBadGateway, http.StatusGatewayTimeout:
+				return safe, nil
+			}
+		}
 		return false, nil
 	}
 
-	return retryClient.StandardClient()
+	client := retryClient.StandardClient()
+	if retryServerErrors {
+		client.Transport = &idempotentMarkTransport{next: client.Transport}
+	}
+	return client
+}
+
+// idempotentRequestKey marks requests that are safe to send twice. CheckRetry
+// only gets the context, not the request, so this is how it knows the method.
+type idempotentRequestKey struct{}
+
+type idempotentMarkTransport struct {
+	next http.RoundTripper
+}
+
+func (t *idempotentMarkTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	switch req.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPut, http.MethodDelete:
+		req = req.WithContext(context.WithValue(req.Context(), idempotentRequestKey{}, true))
+	}
+	return t.next.RoundTrip(req)
 }
 
 // RegistryError is returned for any non-200 from the registry, so we can tell

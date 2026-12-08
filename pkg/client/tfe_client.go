@@ -82,10 +82,13 @@ func newTfeClient(terraformAddress string, terraformSkipTLSVerify bool, terrafor
 // consumes the config and does not expose the headers back, so the tests assert against
 // the *tfe.Config returned here instead.
 func buildTFEConfig(terraformAddress string, terraformSkipTLSVerify bool, terraformToken string, clientIP string, logger *log.Logger) *tfe.Config {
+	// keep RetryServerErrors off. go-tfe retries server errors 30 times with a
+	// linear backoff, about 6 min total, which is what held every request open
+	// during the HCPT outage. createTFEHTTPClient does a few quick retries instead
 	config := &tfe.Config{
 		Address:           terraformAddress,
 		Token:             terraformToken,
-		RetryServerErrors: true,
+		RetryServerErrors: false,
 		Headers:           make(http.Header),
 	}
 
@@ -101,9 +104,9 @@ func buildTFEConfig(terraformAddress string, terraformSkipTLSVerify bool, terraf
 	}
 
 	// HCP Terraform and Terraform Enterprise may return temporary signed Archivist
-	// URLs for logs and artifacts. CreateHTTPClient redacts sensitive path and query
+	// URLs for logs and artifacts. createTFEHTTPClient redacts sensitive path and query
 	// components before the retry client writes request, retry, or failure messages.
-	config.HTTPClient = CreateHTTPClient(terraformSkipTLSVerify, logger)
+	config.HTTPClient = createTFEHTTPClient(terraformSkipTLSVerify, logger)
 	return config
 }
 

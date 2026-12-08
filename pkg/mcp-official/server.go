@@ -6,6 +6,8 @@ package mcpofficial
 import (
 	"context"
 	"log/slog"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/terraform-mcp-server/pkg/logging"
@@ -35,6 +37,27 @@ type Option func(*serverConfig)
 // cacheTTL is how long clients can cache list results, server/discover and
 // resource reads. Tool lists are private and the other results are public
 const cacheTTL = time.Hour
+
+// ToolCallTimeoutEnv is the max time a tool call can run, as a go duration
+// like 90s or 2m. 0 turns it off
+const ToolCallTimeoutEnv = "MCP_TOOL_CALL_TIMEOUT"
+
+// defaultToolCallTimeout gives our slowest tool enough time. get_sentinel_mock
+// polls a plan export for up to a minute
+const defaultToolCallTimeout = 2 * time.Minute
+
+func toolCallTimeout(logger *slog.Logger) time.Duration {
+	value := strings.TrimSpace(os.Getenv(ToolCallTimeoutEnv))
+	if value == "" {
+		return defaultToolCallTimeout
+	}
+	timeout, err := time.ParseDuration(value)
+	if err != nil || timeout < 0 {
+		logger.Warn("invalid tool call timeout, using the default", "env", ToolCallTimeoutEnv, "value", value, "default", defaultToolCallTimeout)
+		return defaultToolCallTimeout
+	}
+	return timeout
+}
 
 // WithOnSession registers fn to run once per session, right after the client
 // finishes MCP initialization ("notifications/initialized"). fn is called
@@ -101,7 +124,9 @@ func NewServer(version, instructions string, heartbeatInterval time.Duration, lo
 	// TODO - Must attach after construction - AddReceivingMiddleware isn't a ServerOptions field.
 	// APIErrors goes last so it's closest to the tools and labels the result
 	// before it's passed back out through the other middlewares.
-	middlewares := append([]mcp.Middleware{}, cfg.middlewares...)
+	// The timeout goes first so it covers the whole call, and the logging and
+	// metrics middlewares still see the error the tool hit when it was canceled.
+	middlewares := append([]mcp.Middleware{middleware.ToolCallTimeout(toolCallTimeout(logger))}, cfg.middlewares...)
 	svr.AddReceivingMiddleware(append(middlewares, middleware.APIErrors(cfg.securityLogger))...)
 
 	tools.RegisterTools(svr, logger, filter)

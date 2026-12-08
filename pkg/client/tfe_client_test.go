@@ -12,8 +12,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/go-tfe"
 	log "github.com/sirupsen/logrus"
@@ -346,4 +348,101 @@ func TestTerraformTokenForRequestCredentialsFileErrors(t *testing.T) {
 		require.Error(t, err)
 		assert.ErrorIs(t, err, fs.ErrPermission)
 	})
+}
+
+// useFastTFERetries shortens the wait between retries so the tests don't sleep
+func useFastTFERetries(t *testing.T) {
+	t.Helper()
+	original := tfeRetryWait
+	tfeRetryWait = time.Millisecond
+	t.Cleanup(func() { tfeRetryWait = original })
+}
+
+// An HCPT outage used to hold every call open for about 6 minutes because
+// go-tfe retried 503s 30 times with a linear backoff. Now a call gives up
+// after a few short retries.
+func TestTFEClientGivesUpQuicklyOnServerErrors(t *testing.T) {
+	logger := log.New()
+	logger.SetOutput(io.Discard)
+
+	useFastTFERetries(t)
+
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v2/organizations" {
+			return
+		}
+		calls.Add(1)
+		http.Error(w, "TFC API is temporarily unavailable due to maintenance", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := tfe.NewClient(buildTFEConfig(server.URL, false, "token", "", logger))
+	require.NoError(t, err)
+
+	start := time.Now()
+	_, err = client.Organizations.List(t.Context(), nil)
+	require.Error(t, err)
+	assert.Less(t, time.Since(start), 5*time.Second)
+	assert.Equal(t, int32(4), calls.Load(), "the first try plus 3 retries")
+}
+
+func TestTFEClientDoesNotRetryAfterCancel(t *testing.T) {
+	logger := log.New()
+	logger.SetOutput(io.Discard)
+	useFastTFERetries(t)
+
+	var calls atomic.Int32
+	ctx, cancel := context.WithCancel(t.Context())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v2/organizations" {
+			return
+		}
+		calls.Add(1)
+		cancel()
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := tfe.NewClient(buildTFEConfig(server.URL, false, "token", "", logger))
+	require.NoError(t, err)
+
+	_, err = client.Organizations.List(ctx, nil)
+	require.Error(t, err)
+	assert.Equal(t, int32(1), calls.Load())
+}
+
+// A 502 or a dropped connection on a POST might mean HCPT already made the run
+// or workspace, so only requests that are safe to send twice retry those. A
+// 503 means HCPT didn't take the request, so everything retries it.
+func TestTFEHTTPClientOnlyRetriesSafeRequests(t *testing.T) {
+	useFastTFERetries(t)
+
+	for name, tt := range map[string]struct {
+		method    string
+		status    int
+		wantCalls int32
+	}{
+		"GET 502 retries":    {method: http.MethodGet, status: http.StatusBadGateway, wantCalls: 4},
+		"DELETE 504 retries": {method: http.MethodDelete, status: http.StatusGatewayTimeout, wantCalls: 4},
+		"POST 502 doesn't":   {method: http.MethodPost, status: http.StatusBadGateway, wantCalls: 1},
+		"PATCH 504 doesn't":  {method: http.MethodPatch, status: http.StatusGatewayTimeout, wantCalls: 1},
+		"POST 503 retries":   {method: http.MethodPost, status: http.StatusServiceUnavailable, wantCalls: 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(tt.status)
+			}))
+			t.Cleanup(server.Close)
+
+			req, err := http.NewRequestWithContext(t.Context(), tt.method, server.URL, strings.NewReader("{}"))
+			require.NoError(t, err)
+			resp, err := createTFEHTTPClient(false, nil).Do(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			assert.Equal(t, tt.wantCalls, calls.Load())
+		})
+	}
 }
