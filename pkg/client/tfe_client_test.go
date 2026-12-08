@@ -412,9 +412,8 @@ func TestTFEClientDoesNotRetryAfterCancel(t *testing.T) {
 	assert.Equal(t, int32(1), calls.Load())
 }
 
-// A 502 or a dropped connection on a POST might mean HCPT already made the run
-// or workspace, so only requests that are safe to send twice retry those. A
-// 503 means HCPT didn't take the request, so everything retries it.
+// a 5xx or a dropped connection on a POST might mean HCPT already made the run
+// or workspace, so only requests that are safe to send twice get retried
 func TestTFEHTTPClientOnlyRetriesSafeRequests(t *testing.T) {
 	useFastTFERetries(t)
 
@@ -427,7 +426,7 @@ func TestTFEHTTPClientOnlyRetriesSafeRequests(t *testing.T) {
 		"DELETE 504 retries": {method: http.MethodDelete, status: http.StatusGatewayTimeout, wantCalls: 4},
 		"POST 502 doesn't":   {method: http.MethodPost, status: http.StatusBadGateway, wantCalls: 1},
 		"PATCH 504 doesn't":  {method: http.MethodPatch, status: http.StatusGatewayTimeout, wantCalls: 1},
-		"POST 503 retries":   {method: http.MethodPost, status: http.StatusServiceUnavailable, wantCalls: 4},
+		"POST 503 doesn't":   {method: http.MethodPost, status: http.StatusServiceUnavailable, wantCalls: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32

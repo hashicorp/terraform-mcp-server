@@ -112,9 +112,9 @@ func CreateHTTPClient(insecureSkipVerify bool, logger *log.Logger) *http.Client 
 var tfeRetryWait = 500 * time.Millisecond
 
 // createTFEHTTPClient is CreateHTTPClient for HCPT/TFE. on top of 429s it also
-// retries 503s, plus network errors, 502s and 504s on requests that are safe to
-// send twice, but only a few times with a short wait, so an outage fails in a
-// few seconds instead of hanging
+// retries 5xx and network errors on requests that are safe to send twice, but
+// only a few times with a short wait, so an outage fails in a few seconds
+// instead of hanging
 //
 // we leave go-tfe's own server error retries off (see buildTFEConfig) since it
 // retries 30 times with a linear backoff, which ends up being about 6 minutes
@@ -171,17 +171,16 @@ func newRetryHTTPClient(insecureSkipVerify bool, logger *log.Logger, retryServer
 			return resetAfter != "", nil
 		}
 		if retryServerErrors {
-			// A 502, 504 or network error on a POST or PATCH might mean HCPT got
-			// the request and just didn't answer, so retrying could create a
-			// second run or workspace. A 503 means it didn't take the request.
+			// a 5xx or network error on a POST or PATCH might mean HCPT got the
+			// request and just didn't answer, so retrying could create a second
+			// run or workspace. that includes 503s, since a proxy can return one
+			// after the request already reached HCPT
 			safe, _ := ctx.Value(idempotentRequestKey{}).(bool)
 			if err != nil {
 				return safe, nil
 			}
 			switch resp.StatusCode {
-			case http.StatusServiceUnavailable:
-				return true, nil
-			case http.StatusBadGateway, http.StatusGatewayTimeout:
+			case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 				return safe, nil
 			}
 		}
