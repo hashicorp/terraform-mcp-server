@@ -4,11 +4,9 @@
 package tools
 
 import (
-	"encoding/json"
 	"testing"
 
 	"github.com/hashicorp/go-tfe"
-	tfeclient "github.com/hashicorp/terraform-mcp-server/pkg/client"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -62,18 +60,56 @@ func TestCreateNoCodeWorkspaceFuncRejectsInvalidArguments(t *testing.T) {
 }
 
 func TestBuildNoCodeElicitationSchema(t *testing.T) {
-	metadata := testNoCodeModuleMetadata(t)
-	schema := buildNoCodeElicitationSchema(metadata, &tfe.RegistryNoCodeModule{})
+	schema, err := buildNoCodeElicitationSchema(testNoCodeModuleVariables())
+	require.NoError(t, err)
 
 	assert.Equal(t, []string{"name"}, schema.schema.Required)
 	assert.Equal(t, []string{"name", "description"}, schema.schema.PropertyOrder)
 	assert.Equal(t, "string", schema.schema.Properties["name"].Type)
+	assert.Equal(t, "Required name", schema.schema.Properties["name"].Description)
 	assert.Equal(t, "string", schema.schema.Properties["description"].Type)
 }
 
+func TestBuildNoCodeElicitationSchemaConvertsEnumOptions(t *testing.T) {
+	schema, err := buildNoCodeElicitationSchema([]*tfe.RegistryModuleVariable{
+		{Name: "region", VariableType: "string", Options: []string{"us-east-1", "us-west-2"}},
+		{Name: "count", VariableType: "number", Options: []string{"1.5", "invalid"}},
+		{Name: "enabled", VariableType: "bool", Options: []string{"true", "false", "invalid"}},
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, []any{"us-east-1", "us-west-2"}, schema.schema.Properties["region"].Enum)
+	assert.Equal(t, []any{1.5}, schema.schema.Properties["count"].Enum)
+	assert.Equal(t, []any{true, false}, schema.schema.Properties["enabled"].Enum)
+}
+
+func TestBuildNoCodeElicitationSchemaOmitsSensitiveVariablesWithFallbacks(t *testing.T) {
+	schema, err := buildNoCodeElicitationSchema([]*tfe.RegistryModuleVariable{
+		{Name: "visible", VariableType: "string", Required: true},
+		{Name: "optional_secret", VariableType: "string", Sensitive: true},
+		{Name: "global_secret", VariableType: "string", Required: true, Sensitive: true, HasGlobal: true},
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"visible"}, schema.variableNames)
+	assert.NotContains(t, schema.schema.Properties, "optional_secret")
+	assert.NotContains(t, schema.schema.Properties, "global_secret")
+}
+
+func TestBuildNoCodeElicitationSchemaRejectsRequiredSensitiveVariable(t *testing.T) {
+	_, err := buildNoCodeElicitationSchema([]*tfe.RegistryModuleVariable{{
+		Name:         "db_password",
+		VariableType: "string",
+		Required:     true,
+		Sensitive:    true,
+	}})
+
+	require.EqualError(t, err, `required sensitive variable "db_password" has no global value; create_no_code_workspace cannot collect sensitive values through MCP form elicitation`)
+}
+
 func TestExtractNoCodeVariables(t *testing.T) {
-	metadata := testNoCodeModuleMetadata(t)
-	schema := buildNoCodeElicitationSchema(metadata, &tfe.RegistryNoCodeModule{})
+	schema, err := buildNoCodeElicitationSchema(testNoCodeModuleVariables())
+	require.NoError(t, err)
 
 	variables, err := extractNoCodeVariables(map[string]any{"name": "example"}, schema)
 	require.NoError(t, err)
@@ -87,8 +123,8 @@ func TestExtractNoCodeVariables(t *testing.T) {
 }
 
 func TestProcessNoCodeElicitationResponse(t *testing.T) {
-	metadata := testNoCodeModuleMetadata(t)
-	schema := buildNoCodeElicitationSchema(metadata, &tfe.RegistryNoCodeModule{})
+	schema, err := buildNoCodeElicitationSchema(testNoCodeModuleVariables())
+	require.NoError(t, err)
 
 	for _, test := range []struct {
 		action  string
@@ -106,7 +142,8 @@ func TestProcessNoCodeElicitationResponse(t *testing.T) {
 }
 
 func TestCollectNoCodeVariablesSkipsElicitationForEmptyModule(t *testing.T) {
-	schema := buildNoCodeElicitationSchema(&tfeclient.ModuleMetadata{}, &tfe.RegistryNoCodeModule{})
+	schema, err := buildNoCodeElicitationSchema(nil)
+	require.NoError(t, err)
 
 	variables, inputResult, err := collectNoCodeVariables(nil, "nocode-123", schema)
 	require.NoError(t, err)
@@ -115,7 +152,8 @@ func TestCollectNoCodeVariablesSkipsElicitationForEmptyModule(t *testing.T) {
 }
 
 func TestCollectNoCodeVariablesReturnsInputRequestFirst(t *testing.T) {
-	schema := buildNoCodeElicitationSchema(testNoCodeModuleMetadata(t), &tfe.RegistryNoCodeModule{})
+	schema, err := buildNoCodeElicitationSchema(testNoCodeModuleVariables())
+	require.NoError(t, err)
 
 	for name, request := range map[string]*mcp.CallToolRequest{
 		"nil request":  nil,
@@ -136,7 +174,8 @@ func TestCollectNoCodeVariablesReturnsInputRequestFirst(t *testing.T) {
 }
 
 func TestCollectNoCodeVariablesUsesInputResponse(t *testing.T) {
-	schema := buildNoCodeElicitationSchema(testNoCodeModuleMetadata(t), &tfe.RegistryNoCodeModule{})
+	schema, err := buildNoCodeElicitationSchema(testNoCodeModuleVariables())
+	require.NoError(t, err)
 	content := map[string]any{}
 	for _, name := range schema.schema.Required {
 		content[name] = testNoCodeValue(schema.schema.Properties[name].Type)
@@ -154,7 +193,8 @@ func TestCollectNoCodeVariablesUsesInputResponse(t *testing.T) {
 }
 
 func TestCollectNoCodeVariablesDeclined(t *testing.T) {
-	schema := buildNoCodeElicitationSchema(testNoCodeModuleMetadata(t), &tfe.RegistryNoCodeModule{})
+	schema, err := buildNoCodeElicitationSchema(testNoCodeModuleVariables())
+	require.NoError(t, err)
 	request := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{
 		InputResponses: mcp.InputResponseMap{
 			noCodeVariablesInputID: &mcp.ElicitResult{Action: "decline"},
@@ -167,12 +207,13 @@ func TestCollectNoCodeVariablesDeclined(t *testing.T) {
 }
 
 func TestCollectNoCodeVariablesRejectsWrongResponse(t *testing.T) {
-	schema := buildNoCodeElicitationSchema(testNoCodeModuleMetadata(t), &tfe.RegistryNoCodeModule{})
+	schema, err := buildNoCodeElicitationSchema(testNoCodeModuleVariables())
+	require.NoError(t, err)
 	request := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{
 		InputResponses: mcp.InputResponseMap{"something_else": &mcp.ElicitResult{Action: "accept"}},
 	}}
 
-	_, _, err := collectNoCodeVariables(request, "nocode-123", schema)
+	_, _, err = collectNoCodeVariables(request, "nocode-123", schema)
 	require.EqualError(t, err, "missing response for the variables form")
 }
 
@@ -240,15 +281,17 @@ func TestNoCodeVariableConversions(t *testing.T) {
 	}
 }
 
-func testNoCodeModuleMetadata(t *testing.T) *tfeclient.ModuleMetadata {
-	t.Helper()
-	metadataJSON := []byte(`{
-		"data": {"attributes": {"input-variables": [
-			{"name": "name", "type": "string", "required": true},
-			{"name": "description", "type": "string", "required": false}
-		]}}
-	}`)
-	var metadata tfeclient.ModuleMetadata
-	require.NoError(t, json.Unmarshal(metadataJSON, &metadata))
-	return &metadata
+func testNoCodeModuleVariables() []*tfe.RegistryModuleVariable {
+	return []*tfe.RegistryModuleVariable{
+		{
+			Name:         "name",
+			VariableType: "string",
+			Description:  "Required name",
+			Required:     true,
+		},
+		{
+			Name:         "description",
+			VariableType: "string",
+		},
+	}
 }

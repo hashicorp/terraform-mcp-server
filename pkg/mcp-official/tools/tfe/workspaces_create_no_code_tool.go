@@ -7,14 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"path"
 	"strconv"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/hashicorp/go-tfe"
-	tfeclient "github.com/hashicorp/terraform-mcp-server/pkg/client"
 	"github.com/hashicorp/terraform-mcp-server/pkg/mcp-official/client"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -112,12 +109,15 @@ func CreateNoCodeWorkspaceFunc(ctx context.Context, request *mcp.CallToolRequest
 		return nil, nil, fmt.Errorf("getting Terraform client: %w", err)
 	}
 
-	project, noCodeModule, moduleMetadata, err := fetchNoCodeModuleData(ctx, tfeClient, projectID, noCodeModuleID)
+	project, moduleVariables, err := fetchNoCodeModuleData(ctx, tfeClient, projectID, noCodeModuleID)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	elicitationSchema := buildNoCodeElicitationSchema(moduleMetadata, noCodeModule)
+	elicitationSchema, err := buildNoCodeElicitationSchema(moduleVariables)
+	if err != nil {
+		return nil, nil, err
+	}
 	variables, inputResult, err := collectNoCodeVariables(request, noCodeModuleID, elicitationSchema)
 	if err != nil || inputResult != nil {
 		return inputResult, nil, err
@@ -233,52 +233,46 @@ func mapTerraformTypeToJSON(terraformType string) string {
 	}
 }
 
-func fetchNoCodeModuleData(ctx context.Context, tfeClient *tfe.Client, projectID, noCodeModuleID string) (*tfe.Project, *tfe.RegistryNoCodeModule, *tfeclient.ModuleMetadata, error) {
+func fetchNoCodeModuleData(ctx context.Context, tfeClient *tfe.Client, projectID, noCodeModuleID string) (*tfe.Project, []*tfe.RegistryModuleVariable, error) {
 	project, err := tfeClient.Projects.Read(ctx, projectID)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("reading project %q: %w", projectID, err)
+		return nil, nil, fmt.Errorf("reading project %q: %w", projectID, err)
 	}
 
-	noCodeModule, err := tfeClient.RegistryNoCodeModules.Read(ctx, noCodeModuleID, &tfe.RegistryNoCodeModuleReadOptions{
-		Include: []tfe.RegistryNoCodeModuleIncludeOpt{tfe.RegistryNoCodeIncludeVariableOptions},
-	})
+	noCodeModule, err := tfeClient.RegistryNoCodeModules.Read(ctx, noCodeModuleID, nil)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("reading No Code module %q: %w", noCodeModuleID, err)
+		return nil, nil, fmt.Errorf("reading No Code module %q: %w", noCodeModuleID, err)
 	}
 
-	registryModule, err := tfeClient.RegistryModules.Read(ctx, tfe.RegistryModuleID{ID: noCodeModule.RegistryModule.ID})
+	moduleVariables, err := tfeClient.RegistryNoCodeModules.ReadVariables(ctx, noCodeModuleID, noCodeModule.VersionPin, nil)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("reading Registry module: %w", err)
+		return nil, nil, fmt.Errorf("reading variables for No Code module %q: %w", noCodeModuleID, err)
 	}
 
-	metadataPath := path.Join("/api/registry/private/v2/modules", registryModule.Namespace, registryModule.Name, registryModule.Provider, "metadata", noCodeModule.VersionPin)
-	metadataRequest, err := tfeClient.NewRequestWithAdditionalQueryParams(http.MethodGet, metadataPath, nil, map[string][]string{"organization_name": {noCodeModule.Organization.Name}})
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("creating module metadata request: %w", err)
-	}
-
-	var moduleMetadata tfeclient.ModuleMetadata
-	if err := metadataRequest.DoJSON(ctx, &moduleMetadata); err != nil {
-		return nil, nil, nil, fmt.Errorf("fetching module metadata: %w", err)
-	}
-
-	return project, noCodeModule, &moduleMetadata, nil
+	return project, moduleVariables.Items, nil
 }
 
-func buildNoCodeElicitationSchema(moduleMetadata *tfeclient.ModuleMetadata, noCodeModule *tfe.RegistryNoCodeModule) *noCodeElicitationSchema {
-	inputVariables := moduleMetadata.Data.Attributes.InputVariables
+func buildNoCodeElicitationSchema(inputVariables []*tfe.RegistryModuleVariable) (*noCodeElicitationSchema, error) {
 	properties := make(map[string]*jsonschema.Schema, len(inputVariables))
 	variableNames := make([]string, 0, len(inputVariables))
 	required := make([]string, 0, len(inputVariables))
 	requiredSet := make(map[string]struct{}, len(inputVariables))
 
 	for _, inputVariable := range inputVariables {
+		// Form elicitation cannot collect secrets; omit values the module or a global variable can supply.
+		if inputVariable.Sensitive {
+			if inputVariable.Required && !inputVariable.HasGlobal {
+				return nil, fmt.Errorf("required sensitive variable %q has no global value; create_no_code_workspace cannot collect sensitive values through MCP form elicitation", inputVariable.Name)
+			}
+			continue
+		}
+
 		property := &jsonschema.Schema{
-			Type:        mapTerraformTypeToJSON(inputVariable.Type),
+			Type:        mapTerraformTypeToJSON(inputVariable.VariableType),
 			Title:       inputVariable.Name,
 			Description: inputVariable.Description,
 		}
-		if enumOptions := findNoCodeEnumOptions(inputVariable.Name, inputVariable.Type, noCodeModule.VariableOptions); enumOptions != nil {
+		if enumOptions := noCodeEnumOptions(inputVariable.VariableType, inputVariable.Options); enumOptions != nil {
 			property.Enum = enumOptions
 		}
 		properties[inputVariable.Name] = property
@@ -298,42 +292,42 @@ func buildNoCodeElicitationSchema(moduleMetadata *tfeclient.ModuleMetadata, noCo
 		},
 		variableNames: variableNames,
 		requiredSet:   requiredSet,
-	}
+	}, nil
 }
 
-func findNoCodeEnumOptions(name, variableType string, options []*tfe.NoCodeVariableOption) []any {
-	for _, option := range options {
-		if option.VariableName != name || len(option.Options) == 0 {
-			continue
-		}
-		switch variableType {
-		case "number":
-			values := convertNoCodeFloatEnum(option.Options)
-			if len(values) > 0 {
-				result := make([]any, len(values))
-				for i, value := range values {
-					result[i] = value
-				}
-				return result
-			}
-		case "bool":
-			values := convertNoCodeBoolEnum(option.Options)
-			if len(values) > 0 {
-				result := make([]any, len(values))
-				for i, value := range values {
-					result[i] = value
-				}
-				return result
-			}
-		default:
-			result := make([]any, len(option.Options))
-			for i, value := range option.Options {
-				result[i] = value
-			}
-			return result
-		}
+func noCodeEnumOptions(variableType string, options []string) []any {
+	if len(options) == 0 {
+		return nil
 	}
-	return nil
+
+	switch variableType {
+	case "number":
+		values := convertNoCodeFloatEnum(options)
+		if len(values) == 0 {
+			return nil
+		}
+		result := make([]any, len(values))
+		for i, value := range values {
+			result[i] = value
+		}
+		return result
+	case "bool":
+		values := convertNoCodeBoolEnum(options)
+		if len(values) == 0 {
+			return nil
+		}
+		result := make([]any, len(values))
+		for i, value := range values {
+			result[i] = value
+		}
+		return result
+	default:
+		result := make([]any, len(options))
+		for i, value := range options {
+			result[i] = value
+		}
+		return result
+	}
 }
 
 func processNoCodeElicitationResponse(result *mcp.ElicitResult, schema *noCodeElicitationSchema) ([]*tfe.Variable, error) {
