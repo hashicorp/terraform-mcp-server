@@ -365,3 +365,19 @@ func TestToolListVisibilityWithBearerToken(t *testing.T) {
 		})
 	}
 }
+
+func TestToolCallTimeoutFromEnv(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for value, want := range map[string]time.Duration{
+		"":      defaultToolCallTimeout,
+		"90s":   90 * time.Second,
+		"0":     0,
+		"-5s":   defaultToolCallTimeout,
+		"bogus": defaultToolCallTimeout,
+	} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv(ToolCallTimeoutEnv, value)
+			assert.Equal(t, want, toolCallTimeout(logger))
+		})
+	}
+}

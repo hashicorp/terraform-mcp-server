@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/go-tfe"
 	"github.com/hashicorp/terraform-mcp-server/pkg/utils"
@@ -164,6 +165,11 @@ func NewSecurityHandler(handler http.Handler, allowedOrigins []string, corsMode 
 	}
 }
 
+// tokenValidationTimeout is how long we wait on HCPT to check a token. every
+// request hits this, so if HCPT is slow or down we fail fast instead of
+// leaving the request hanging
+var tokenValidationTimeout = 15 * time.Second
+
 type organizationLister interface {
 	List(ctx context.Context, options *tfe.OrganizationListOptions) (*tfe.OrganizationList, error)
 }
@@ -203,14 +209,17 @@ func OrganizationAllowlistMiddleware(allowlist []string, logger *log.Logger) fun
 				return
 			}
 
-			lister, err := organizationListerForRequest(r.Context(), token, logger)
+			ctx, cancel := context.WithTimeout(r.Context(), tokenValidationTimeout)
+			defer cancel()
+
+			lister, err := organizationListerForRequest(ctx, token, logger)
 			if err != nil {
 				logger.WithError(err).Error("Failed to initialize organization allowlist client")
 				http.Error(w, "Failed to validate organization allowlist", http.StatusBadGateway)
 				return
 			}
 
-			allowed, err := tokenHasAllowedOrganization(r.Context(), lister, allowedOrganizations)
+			allowed, err := tokenHasAllowedOrganization(ctx, lister, allowedOrganizations)
 			if err != nil {
 				if errors.Is(err, tfe.ErrUnauthorized) {
 					LogSecurityEvent(r.Context(), logger, SecurityEvent{
@@ -261,7 +270,10 @@ func RequireTerraformTokenMiddleware(logger *log.Logger) func(http.Handler) http
 				return
 			}
 
-			lister, err := organizationListerForRequest(r.Context(), token, logger)
+			ctx, cancel := context.WithTimeout(r.Context(), tokenValidationTimeout)
+			defer cancel()
+
+			lister, err := organizationListerForRequest(ctx, token, logger)
 			if err != nil {
 				if logger != nil {
 					logger.WithError(err).Error("Failed to initialize token validation client")
@@ -269,7 +281,7 @@ func RequireTerraformTokenMiddleware(logger *log.Logger) func(http.Handler) http
 				http.Error(w, "Failed to validate Terraform token", http.StatusBadGateway)
 				return
 			}
-			if _, err := lister.List(r.Context(), &tfe.OrganizationListOptions{
+			if _, err := lister.List(ctx, &tfe.OrganizationListOptions{
 				ListOptions: tfe.ListOptions{PageSize: 1},
 			}); err != nil {
 				if errors.Is(err, tfe.ErrUnauthorized) {
