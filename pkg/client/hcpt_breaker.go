@@ -123,6 +123,12 @@ func (b *circuitBreaker) record(probe bool, result outcome, retryAfter time.Dura
 		b.probing = false
 	}
 
+	// once it's open only the probe gets a say. anything else finishing now
+	// started before it opened, so it can't tell us if HCPT is back
+	if !probe && b.state != breakerClosed {
+		return
+	}
+
 	switch result {
 	case outcomeUnknown:
 		// Leave it as is. If this was the probe, the next request probes instead.
@@ -138,8 +144,6 @@ func (b *circuitBreaker) record(probe bool, result outcome, retryAfter time.Dura
 
 	b.failures++
 	switch {
-	case b.state == breakerOpen && result != outcomeDown:
-		// A call that started before the breaker opened, nothing new to find out
 	case result == outcomeDown:
 		b.open(max(b.cooldown, retryAfter), "the API returned 503 Service Unavailable")
 	case b.state == breakerHalfOpen:
@@ -171,6 +175,12 @@ type breakerTransport struct {
 }
 
 func (t *breakerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// go-tfe uses this same client for signed URLs on other hosts, like log
+	// downloads from Archivist. those aren't HCPT, so they skip the breaker
+	if originKey(req.URL) != t.breaker.address {
+		return t.next.RoundTrip(req)
+	}
+
 	probe, err := t.breaker.allow()
 	if err != nil {
 		return nil, err
@@ -262,7 +272,7 @@ func breakerFor(address string, logger *log.Logger) *circuitBreaker {
 
 	key := address
 	if u, err := url.Parse(address); err == nil && u.Host != "" {
-		key = strings.ToLower(u.Scheme + "://" + u.Host)
+		key = originKey(u)
 	}
 	if b, ok := breakers[key]; ok {
 		return b
@@ -276,6 +286,11 @@ func breakerFor(address string, logger *log.Logger) *circuitBreaker {
 	}
 	breakers[key] = b
 	return b
+}
+
+// originKey is the scheme and host of u, which is what breakers are keyed on
+func originKey(u *url.URL) string {
+	return strings.ToLower(u.Scheme + "://" + u.Host)
 }
 
 func breakerSettings(logger *log.Logger) (int, time.Duration) {

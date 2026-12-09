@@ -139,16 +139,94 @@ func TestBreakerLetsOneCallThroughAfterCooldown(t *testing.T) {
 }
 
 func TestBreakerIgnoresCallsThatStartedBeforeItOpened(t *testing.T) {
-	b, now := testBreaker(1, 30*time.Second)
-	require.NoError(t, call(t, b, outcomeFailure))
+	t.Run("a late failure doesn't push out the cooldown", func(t *testing.T) {
+		b, now := testBreaker(1, 30*time.Second)
+		require.NoError(t, call(t, b, outcomeFailure))
 
-	// A slow call that was already in flight fails 20s later
-	*now = now.Add(20 * time.Second)
-	b.record(false, outcomeFailure, 0)
+		// A slow call that was already in flight fails 20s later
+		*now = now.Add(20 * time.Second)
+		b.record(false, outcomeFailure, 0)
+
+		var open *BreakerOpenError
+		require.ErrorAs(t, call(t, b, outcomeHealthy), &open)
+		assert.Equal(t, 10*time.Second, open.RetryAfter)
+	})
+
+	t.Run("a late success doesn't close it", func(t *testing.T) {
+		b, _ := testBreaker(1, 30*time.Second)
+		require.NoError(t, call(t, b, outcomeFailure))
+
+		// A call that started before the outage comes back fine
+		b.record(false, outcomeHealthy, 0)
+
+		assert.Equal(t, breakerOpen, b.state)
+		var open *BreakerOpenError
+		require.ErrorAs(t, call(t, b, outcomeHealthy), &open)
+	})
+
+	t.Run("a late success doesn't close it while the probe is out", func(t *testing.T) {
+		b, now := testBreaker(1, 30*time.Second)
+		require.NoError(t, call(t, b, outcomeFailure))
+
+		*now = now.Add(31 * time.Second)
+		probe, err := b.allow()
+		require.NoError(t, err)
+		require.True(t, probe)
+
+		b.record(false, outcomeHealthy, 0)
+		assert.Equal(t, breakerHalfOpen, b.state, "only the probe decides")
+
+		b.record(probe, outcomeFailure, 0)
+		assert.Equal(t, breakerOpen, b.state)
+	})
+}
+
+// go-tfe downloads logs from signed Archivist URLs with the same client, and
+// those shouldn't count against HCPT or get blocked by its breaker
+func TestBreakerSkipsOtherHosts(t *testing.T) {
+	logger := log.New()
+	logger.SetOutput(io.Discard)
+	useBreakers(t, "", "1m")
+
+	var hcptCalls, archivistCalls atomic.Int32
+	hcpt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hcptCalls.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(hcpt.Close)
+	archivist := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		archivistCalls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(archivist.Close)
+
+	client := withTFEBreaker(&http.Client{}, hcpt.URL, logger)
+	get := func(url string) error {
+		resp, err := client.Get(url)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		return err
+	}
+
+	// archivist 503s don't open the HCPT breaker
+	for range 3 {
+		require.NoError(t, get(archivist.URL))
+	}
+	require.NoError(t, get(hcpt.URL))
+	assert.Equal(t, int32(3), archivistCalls.Load())
+	assert.Equal(t, int32(1), hcptCalls.Load())
+
+	// and when the HCPT breaker is open, archivist still gets called
+	breaker := breakerFor(hcpt.URL, logger)
+	breaker.mu.Lock()
+	breaker.open(time.Minute, "test")
+	breaker.mu.Unlock()
 
 	var open *BreakerOpenError
-	require.ErrorAs(t, call(t, b, outcomeHealthy), &open)
-	assert.Equal(t, 10*time.Second, open.RetryAfter, "the cooldown isn't pushed out")
+	require.ErrorAs(t, get(hcpt.URL), &open)
+	require.NoError(t, get(archivist.URL))
+	assert.Equal(t, int32(4), archivistCalls.Load())
 }
 
 func TestClassifyTFEResponse(t *testing.T) {
