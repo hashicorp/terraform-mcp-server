@@ -262,7 +262,7 @@ func buildNoCodeElicitationSchema(inputVariables []*tfe.RegistryModuleVariable) 
 		// Form elicitation cannot collect secrets; omit values the module or a global variable can supply.
 		if inputVariable.Sensitive {
 			if inputVariable.Required && !inputVariable.HasGlobal {
-				return nil, fmt.Errorf("required sensitive variable %q has no global value; create_no_code_workspace cannot collect sensitive values through MCP form elicitation", inputVariable.Name)
+				return nil, fmt.Errorf("required sensitive variable %q cannot be collected through MCP form elicitation and has no global value; set it as sensitive in an HCP Terraform variable set that applies globally and retry, or create the workspace in the HCP Terraform UI", inputVariable.Name)
 			}
 			continue
 		}

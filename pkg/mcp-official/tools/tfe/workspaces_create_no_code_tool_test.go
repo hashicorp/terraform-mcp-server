@@ -104,7 +104,7 @@ func TestBuildNoCodeElicitationSchemaRejectsRequiredSensitiveVariable(t *testing
 		Sensitive:    true,
 	}})
 
-	require.EqualError(t, err, `required sensitive variable "db_password" has no global value; create_no_code_workspace cannot collect sensitive values through MCP form elicitation`)
+	require.EqualError(t, err, `required sensitive variable "db_password" cannot be collected through MCP form elicitation and has no global value; set it as sensitive in an HCP Terraform variable set that applies globally and retry, or create the workspace in the HCP Terraform UI`)
 }
 
 func TestExtractNoCodeVariables(t *testing.T) {
