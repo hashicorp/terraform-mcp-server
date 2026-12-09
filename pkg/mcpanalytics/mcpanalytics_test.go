@@ -14,7 +14,9 @@ import (
 	"net/http/httptest"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	log "github.com/sirupsen/logrus"
@@ -52,70 +54,115 @@ func TestAnalyticsAreOnlyOnWithAProjectToken(t *testing.T) {
 	}
 }
 
-func TestCallsAreTaggedWithTheirOrganization(t *testing.T) {
+func TestTheOrganizationIDIsReadWithoutHoldingUpTheCall(t *testing.T) {
+	posthogServer := &fakePostHog{}
+	analytics := startAgainst(t, posthogServer)
+	release := make(chan struct{})
+	var lookedUp []string
+	analytics.lookupOrgID = func(_ context.Context, _ string, orgName string) (string, error) {
+		lookedUp = append(lookedUp, orgName)
+		<-release
+		return "org-acme123", nil
+	}
+	session := connectToInstrumentedServer(t, analytics)
+	defer session.Close()
+
+	callWithOrg(t, session, " Acme-Corp")
+	callWithOrg(t, session, "acme-corp")
+	close(release)
+	waitForLookup(t, analytics, "acme-corp")
+	callWithOrg(t, session, "acme-corp")
+	callWithOrg(t, session, "")
+	analytics.Close()
+
+	assert.Equal(t, []map[string]any{
+		{"terraform_org_name": "acme-corp"},
+		{"terraform_org_name": "acme-corp"},
+		{"terraform_org_id": "org-acme123", "terraform_org_name": "acme-corp"},
+		nil,
+	}, orgTags(t, posthogServer))
+	assert.Equal(t, []string{"Acme-Corp"}, lookedUp)
+}
+
+func TestAFailedOrganizationReadIsRetriedLater(t *testing.T) {
 	for _, test := range []struct {
 		name       string
-		orgNames   []string
-		lookupErr  error
-		wantTags   []map[string]any
-		wantLookup []string
+		elapsed    time.Duration
+		wantLookup int
 	}{
-		{name: "a call without an organization", orgNames: []string{""}, wantTags: []map[string]any{nil}},
-		{
-			name:       "the organization is tagged by ID and normalized name, and read once",
-			orgNames:   []string{" Acme-Corp", "acme-corp"},
-			wantLookup: []string{"Acme-Corp"},
-			wantTags:   []map[string]any{{"terraform_org_id": "org-acme123", "terraform_org_name": "acme-corp"}, {"terraform_org_id": "org-acme123", "terraform_org_name": "acme-corp"}},
-		},
-		{
-			name:       "an organization that cannot be read is not tagged",
-			orgNames:   []string{"acme-typo"},
-			wantLookup: []string{"acme-typo"},
-			lookupErr:  errors.New("not found"),
-			wantTags:   []map[string]any{nil},
-		},
+		{name: "not before the retry delay", elapsed: orgLookupRetryAfter - time.Second, wantLookup: 1},
+		{name: "after the retry delay", elapsed: orgLookupRetryAfter, wantLookup: 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			posthogServer := &fakePostHog{}
-			endpoint := httptest.NewServer(posthogServer)
-			defer endpoint.Close()
-			t.Setenv("MCP_POSTHOG_PROJECT_TOKEN", "phc_test")
-			t.Setenv("MCP_POSTHOG_HOST", endpoint.URL)
-			analytics := Start(testLogger())
-			var lookedUp []string
-			analytics.lookupOrgID = func(_ context.Context, _ *mcp.CallToolRequest, orgName string) (string, error) {
-				lookedUp = append(lookedUp, orgName)
-				return "org-acme123", test.lookupErr
+			analytics := startAgainst(t, posthogServer)
+			now := time.Now()
+			analytics.now = func() time.Time { return now }
+			var lookups atomic.Int32
+			analytics.lookupOrgID = func(context.Context, string, string) (string, error) {
+				lookups.Add(1)
+				return "", errors.New("not found")
+
 			}
 			session := connectToInstrumentedServer(t, analytics)
 			defer session.Close()
 
-			for _, orgName := range test.orgNames {
-				_, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-					Name:      "get_workspace",
-					Arguments: map[string]any{"workspace": "prod-network", "terraform_org_name": orgName},
-				})
-				require.NoError(t, err)
-			}
+			callWithOrg(t, session, "acme-typo")
+			waitForLookup(t, analytics, "acme-typo")
+			now = now.Add(test.elapsed)
+			callWithOrg(t, session, "acme-typo")
+
 			analytics.Close()
 
-			var tags []map[string]any
-			for _, event := range posthogServer.eventProperties(t, "$mcp_tool_call") {
-				var tag map[string]any
-				for _, key := range []string{"terraform_org_id", "terraform_org_name"} {
-					if value, ok := event[key]; ok {
-						if tag == nil {
-							tag = map[string]any{}
-						}
-						tag[key] = value
-					}
-				}
-				tags = append(tags, tag)
-			}
-			assert.Equal(t, test.wantTags, tags)
-			assert.Equal(t, test.wantLookup, lookedUp)
+			assert.Equal(t, int32(test.wantLookup), lookups.Load())
+			assert.Equal(t, []map[string]any{{"terraform_org_name": "acme-typo"}, {"terraform_org_name": "acme-typo"}}, orgTags(t, posthogServer))
 		})
 	}
+}
+
+func startAgainst(t *testing.T, posthogServer *fakePostHog) *Analytics {
+	endpoint := httptest.NewServer(posthogServer)
+	t.Cleanup(endpoint.Close)
+	t.Setenv("MCP_POSTHOG_PROJECT_TOKEN", "phc_test")
+	t.Setenv("MCP_POSTHOG_HOST", endpoint.URL)
+	return Start(testLogger())
+}
+
+func callWithOrg(t *testing.T, session *mcp.ClientSession, orgName string) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "get_workspace",
+		Arguments: map[string]any{"workspace": "prod-network", "terraform_org_name": orgName},
+	})
+	require.NoError(t, err)
+}
+
+func waitForLookup(t *testing.T, analytics *Analytics, orgName string) {
+	require.Eventually(t, func() bool {
+		analytics.orgsMu.Lock()
+		defer analytics.orgsMu.Unlock()
+		lookup := analytics.orgs[orgName]
+		return lookup.id != "" || !lookup.retryAt.IsZero()
+	}, time.Second, time.Millisecond)
+}
+
+func orgTags(t *testing.T, posthogServer *fakePostHog) []map[string]any {
+	var tags []map[string]any
+	for _, event := range posthogServer.eventProperties(t, "$mcp_tool_call") {
+		var tag map[string]any
+		for _, key := range []string{"terraform_org_id", "terraform_org_name"} {
+			if value, ok := event[key]; ok {
+				if tag == nil {
+					tag = map[string]any{}
+				}
+				tag[key] = value
+			}
+		}
+		tags = append(tags, tag)
+
+	}
+	return tags
 }
 
 func connectToInstrumentedServer(t *testing.T, analytics *Analytics) *mcp.ClientSession {
@@ -218,7 +265,7 @@ func TestEventsCarryTheEnvironment(t *testing.T) {
 			t.Setenv("MCP_POSTHOG_ENVIRONMENT", test.environment)
 
 			analytics := Start(testLogger())
-			analytics.lookupOrgID = func(context.Context, *mcp.CallToolRequest, string) (string, error) {
+			analytics.lookupOrgID = func(context.Context, string, string) (string, error) {
 				return "", errors.New("not found")
 			}
 			session := connectToInstrumentedServer(t, analytics)

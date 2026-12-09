@@ -25,16 +25,29 @@ import (
 
 const shutdownTimeout = 2 * time.Second
 
-const orgLookupTimeout = 2 * time.Second
+const (
+	orgLookupTimeout    = 2 * time.Second
+	orgLookupRetryAfter = 10 * time.Minute
+	maxOrgs             = 10000
+)
 
 // Analytics sends tool calls to PostHog. A nil *Analytics sends nothing, so
 // callers need no check of their own.
 type Analytics struct {
-	client       posthog.Client
-	logger       *log.Logger
-	environment  string
-	orgIDsByName sync.Map
-	lookupOrgID  func(ctx context.Context, req *mcp.CallToolRequest, orgName string) (string, error)
+	client      posthog.Client
+	logger      *log.Logger
+	environment string
+	lookupOrgID func(ctx context.Context, sessionID, orgName string) (string, error)
+	now         func() time.Time
+	orgsMu      sync.Mutex
+	orgs        map[string]orgLookup
+}
+
+// orgLookup is an organization's ID once read, or when to read it again after
+// a failed read. Its zero value is a read still in progress.
+type orgLookup struct {
+	id      string
+	retryAt time.Time
 }
 
 // Start returns the analytics configured by MCP_POSTHOG_PROJECT_TOKEN,
@@ -59,6 +72,8 @@ func Start(logger *log.Logger) *Analytics {
 		logger:      logger,
 		environment: strings.TrimSpace(os.Getenv("MCP_POSTHOG_ENVIRONMENT")),
 		lookupOrgID: readOrgID,
+		now:         time.Now,
+		orgs:        map[string]orgLookup{},
 	}
 }
 
@@ -110,30 +125,49 @@ func (a *Analytics) orgProperties(ctx context.Context, req *mcp.CallToolRequest)
 	if orgName == "" {
 		return posthog.Properties{}
 	}
-	orgID, err := a.orgID(ctx, req, orgName)
-	if err != nil {
-		a.logger.Warnf("MCP analytics: reading organization %q: %v", orgName, err)
-		return posthog.Properties{}
+	properties := posthog.Properties{"terraform_org_name": strings.ToLower(orgName)}
+	if orgID := a.orgID(ctx, officialclient.SessionIDFromRequest(req), orgName); orgID != "" {
+		properties["terraform_org_id"] = orgID
+
 	}
-	return posthog.Properties{"terraform_org_id": orgID, "terraform_org_name": strings.ToLower(orgName)}
+	return properties
 }
 
-func (a *Analytics) orgID(ctx context.Context, req *mcp.CallToolRequest, orgName string) (string, error) {
-	if orgID, ok := a.orgIDsByName.Load(strings.ToLower(orgName)); ok {
-		return orgID.(string), nil
+// orgID returns the organization's ID if it has been read. Otherwise it starts
+// reading it in the background, so the tool result is never held up, and calls
+// until the read finishes go without it.
+func (a *Analytics) orgID(ctx context.Context, sessionID, orgName string) string {
+	key := strings.ToLower(orgName)
+	a.orgsMu.Lock()
+	defer a.orgsMu.Unlock()
+	lookup, seen := a.orgs[key]
+	retry := !lookup.retryAt.IsZero() && !a.now().Before(lookup.retryAt)
+	if seen && !retry || !seen && len(a.orgs) >= maxOrgs {
+		return lookup.id
 	}
+	a.orgs[key] = orgLookup{}
+	go a.readOrgIDInBackground(context.WithoutCancel(ctx), sessionID, orgName)
+	return ""
+}
+
+func (a *Analytics) readOrgIDInBackground(ctx context.Context, sessionID, orgName string) {
 	ctx, cancel := context.WithTimeout(ctx, orgLookupTimeout)
 	defer cancel()
-	orgID, err := a.lookupOrgID(ctx, req, orgName)
+	lookup := orgLookup{}
+	orgID, err := a.lookupOrgID(ctx, sessionID, orgName)
 	if err != nil {
-		return "", err
+		a.logger.Warnf("MCP analytics: reading organization %q: %v", orgName, err)
+		lookup.retryAt = a.now().Add(orgLookupRetryAfter)
+	} else {
+		lookup.id = orgID
 	}
-	a.orgIDsByName.Store(strings.ToLower(orgName), orgID)
-	return orgID, nil
+	a.orgsMu.Lock()
+	defer a.orgsMu.Unlock()
+	a.orgs[strings.ToLower(orgName)] = lookup
 }
 
-func readOrgID(ctx context.Context, req *mcp.CallToolRequest, orgName string) (string, error) {
-	tfeClient, err := officialclient.GetTfeClient(ctx, officialclient.SessionIDFromRequest(req))
+func readOrgID(ctx context.Context, sessionID, orgName string) (string, error) {
+	tfeClient, err := officialclient.GetTfeClient(ctx, sessionID)
 	if err != nil {
 		return "", err
 	}

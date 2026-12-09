@@ -806,7 +806,7 @@ Each tool call is sent with:
 - The MCP client (for example Claude Code or VS Code) and its session. In stateless mode (`MCP_SESSION_MODE=stateless`) every request is its own session, so each call gets its own session ID and the calls of one conversation can't be grouped by session.
 - A short reason for the call. The server adds a `context` argument to each tool, where the agent says why it is calling the tool. The agent is told to leave out personal details, and patterns such as email addresses and phone numbers are redacted. Names and other free text are sent as written.
 - The model making the call, from the client or an added `llm_model` argument.
-- The HCP Terraform organization, for calls that take a `terraform_org_name` argument: its ID as `terraform_org_id` and its lowercased name as `terraform_org_name`. The server reads each organization's ID once and caches it.
+- The HCP Terraform organization, for calls that take a `terraform_org_name` argument: its lowercased name as `terraform_org_name`, and its ID as `terraform_org_id`. The server reads each organization's ID in the background, so tool results are never delayed: the first calls for an organization go without the ID, and a failed read is retried after 10 minutes.
 - The deployment's environment as `environment`, when `MCP_POSTHOG_ENVIRONMENT` is set.
 
 Tool handlers never see the added arguments. Tool arguments, results and error messages, and the user's prompt, are never sent.
