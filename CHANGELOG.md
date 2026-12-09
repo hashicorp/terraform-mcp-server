@@ -11,6 +11,7 @@ IMPROVEMENTS
 * On the official server, `tools/list`, `prompts/list`, `resources/list`, `resources/templates/list`, `resources/read` and `server/discover` return the `ttlMs` and `cacheScope` cache hints from MCP protocol 2026-07-28, so clients can cache them for an hour instead of asking again on every connection. Older clients ignore the fields. [669](https://github.com/hashicorp/terraform-mcp-server/pull/669)
 * Missing or rejected tokens, organization allowlist denials and rate limit hits are logged as structured `security event` warnings with `component: mcp-security`, `event`, `request_id` and `client_ip` fields, plus `tool`, `organization` and `reason` when known. The client IP is logged even when `MCP_FORWARD_CLIENT_IP` is off, and the token is never logged. [666](https://github.com/hashicorp/terraform-mcp-server/pull/666)
 * HCPT and TFE calls no longer hang for minutes when the API is down. A failed call now gets 3 short retries instead of go-tfe's 30, token checks in the HTTP middleware give up after 15 seconds, and tool calls on the server are canceled after 2 minutes. Set `MCP_TOOL_CALL_TIMEOUT` to change that.
+* OTel metrics now include a `service.instance.id` label, so each server replica is reported separately.
 
 # 1.5.0
 
