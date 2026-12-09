@@ -1535,3 +1535,32 @@ func TestTokenValidationTimesOut(t *testing.T) {
 		})
 	}
 }
+
+func TestTokenValidationWhileBreakerIsOpen(t *testing.T) {
+	logger := log.New()
+	logger.SetOutput(io.Discard)
+
+	useFakeOrganizationLister(t, &fakeOrganizationLister{
+		err: &BreakerOpenError{Address: "https://app.terraform.io", RetryAfter: 20 * time.Second},
+	})
+	t.Setenv(RequireTokenEnv, "true")
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("the request shouldn't get through when the token can't be checked")
+	})
+
+	for name, handler := range map[string]http.Handler{
+		"require token":          RequireTerraformTokenMiddleware(logger)(next),
+		"organization allowlist": OrganizationAllowlistMiddleware([]string{"my-org"}, logger)(next),
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+			req.Header.Set("Authorization", "Bearer user-token")
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, req)
+
+			assert.Equal(t, http.StatusServiceUnavailable, rr.Code)
+			assert.Equal(t, "20", rr.Header().Get("Retry-After"))
+			assert.Contains(t, rr.Body.String(), "unavailable")
+		})
+	}
+}

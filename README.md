@@ -129,6 +129,8 @@ automation and interaction capabilities for Infrastructure as Code (IaC) develop
 | `MCP_RATE_LIMIT_GLOBAL` | Global rate limit (format: `rps:burst`) | `10:20` |
 | `MCP_RATE_LIMIT_SESSION` | Per-session rate limit (format: `rps:burst`) | `5:10` |
 | `MCP_TOOL_CALL_TIMEOUT` | How long a single tool call can run before it's canceled, as a Go duration like `90s` or `2m`. `0` turns it off. | `2m` |
+| `MCP_TFE_BREAKER_THRESHOLD` | How many `502`s, `503`s, `504`s or network errors in a row from HCP Terraform / TFE open the circuit breaker. While it's open, calls fail right away instead of waiting on the API, and the token check returns a `503` with `Retry-After`. A read that keeps getting `503`s opens it right away. `0` turns it off | `5` |
+| `MCP_TFE_BREAKER_COOLDOWN` | How long the circuit breaker stays open before it lets one call through to check if the API is back, as a Go duration like `30s`. A longer `Retry-After` from the API wins | `30s` |
 | `MCP_ORGANIZATION_ALLOWLIST` | CSV list of HCP Terraform organization names allowed to access the HTTP server | `""` (empty) |
 | `MCP_FORWARD_CLIENT_IP` | Forward the client IP to HCP Terraform / TFE via `X-Forwarded-For`. Set to `true` to enable | `false` |
 | `MCP_REMOTE_IP_METHOD` | How the client IP is sourced for security event logs and, when forwarding is enabled, for `X-Forwarded-For`: `RemoteAddr` (direct connection only), `X-Real-IP`, or `X-Forwarded-For` | `RemoteAddr` |
@@ -743,7 +745,7 @@ When a tool fails because of an HCP Terraform, TFE or public registry API respon
 | `not_found` | 404 | The resource doesn't exist, or the token can't see it. For registry tools, the provider, module or policy doesn't exist |
 | `conflict` | 409 | The workspace is locked, not locked, or can't be safely deleted |
 | `rate_limited` | 429 | The registry is rate limiting requests. Wait and retry |
-| `unavailable` | 5xx | The registry is having problems. Retry later |
+| `unavailable` | 5xx | The registry is having problems, or HCP Terraform / TFE looks down and the circuit breaker is skipping calls to it (status `503`). Retry later |
 
 Other failures, like network errors or validation errors from the API, don't get a code.
 

@@ -67,6 +67,13 @@ func newTfeClient(terraformAddress string, terraformSkipTLSVerify bool, terrafor
 
 	client, err := tfe.NewClient(config)
 	if err != nil {
+		// the breaker already logs once when it opens, so we skip logging
+		// every request it turns away
+		var open *BreakerOpenError
+		if errors.As(err, &open) {
+			logger.Debugf("Skipping the TFE client, the circuit breaker is open: %v", err)
+			return nil, fmt.Errorf("creating TFE client, %w", err)
+		}
 		logger.Warnf("Failed to create a Terraform Cloud/Enterprise client: %v", err)
 		return nil, utils.LogAndReturnError(logger, "creating TFE client", err)
 	}
@@ -106,7 +113,7 @@ func buildTFEConfig(terraformAddress string, terraformSkipTLSVerify bool, terraf
 	// HCP Terraform and Terraform Enterprise may return temporary signed Archivist
 	// URLs for logs and artifacts. createTFEHTTPClient redacts sensitive path and query
 	// components before the retry client writes request, retry, or failure messages.
-	config.HTTPClient = createTFEHTTPClient(terraformSkipTLSVerify, logger)
+	config.HTTPClient = withTFEBreaker(createTFEHTTPClient(terraformSkipTLSVerify, logger), terraformAddress, logger)
 	return config
 }
 

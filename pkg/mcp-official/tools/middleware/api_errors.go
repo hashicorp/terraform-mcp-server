@@ -71,6 +71,12 @@ func classifyAPIError(err error) (apiError, bool) {
 		}
 	}
 
+	// The breaker is open because HCPT/TFE looks down, so we never called it
+	var breakerErr *tfeclient.BreakerOpenError
+	if errors.As(err, &breakerErr) {
+		return apiError{Code: APIErrorUnavailable, Status: http.StatusServiceUnavailable}, true
+	}
+
 	var registryErr *tfeclient.RegistryError
 	if errors.As(err, &registryErr) {
 		return classifyRegistryStatus(registryErr.StatusCode)
