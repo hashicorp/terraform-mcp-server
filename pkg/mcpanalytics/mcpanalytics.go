@@ -9,6 +9,7 @@ package mcpanalytics
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"sync"
@@ -32,28 +33,31 @@ const (
 	// a few lookups can run at the same time
 	orgLookupTimeout    = 2 * time.Second
 	orgLookupRetryAfter = 10 * time.Minute
-	maxOrgs             = 10000
-	maxOrgLookups       = 16
+	// maxOrgs limits the organizations whose ID was read. Failed reads don't
+	// count toward it, so typo'd names can't fill it up.
+	maxOrgs = 10000
+	// maxFailedOrgs limits how many failed reads are remembered. When it is
+	// full, new failures are not remembered, so those names are looked up again
+	// on the next call.
+	maxFailedOrgs = 1000
+	maxOrgLookups = 16
 )
 
 // Analytics sends tool calls to PostHog. A nil *Analytics sends nothing, so
 // callers need no check of their own.
 type Analytics struct {
-	client         posthog.Client
-	logger         *log.Logger
-	environment    string
-	lookupOrgID    func(ctx context.Context, sessionID, orgName string) (string, error)
-	now            func() time.Time
-	orgsMu         sync.Mutex
-	orgs           map[string]orgLookup
+	client      posthog.Client
+	logger      *log.Logger
+	environment string
+	lookupOrgID func(ctx context.Context, sessionID, orgName string) (string, error)
+	now         func() time.Time
+	orgsMu      sync.Mutex
+	// orgs holds each organization's ID once read. An empty ID means a read is
+	// still in progress.
+	orgs map[string]string
+	// failed holds when to read an organization again after a failed read.
+	failed         map[string]time.Time
 	orgLookupSlots chan struct{}
-}
-
-// orgLookup is an organization's ID once read, or when to read it again after
-// a failed read. Its zero value is a read still in progress.
-type orgLookup struct {
-	id      string
-	retryAt time.Time
 }
 
 // Start returns the analytics configured by MCP_POSTHOG_PROJECT_TOKEN,
@@ -79,7 +83,8 @@ func Start(logger *log.Logger) *Analytics {
 		environment:    strings.TrimSpace(os.Getenv("MCP_POSTHOG_ENVIRONMENT")),
 		lookupOrgID:    readOrgID,
 		now:            time.Now,
-		orgs:           map[string]orgLookup{},
+		orgs:           map[string]string{},
+		failed:         map[string]time.Time{},
 		orgLookupSlots: make(chan struct{}, maxOrgLookups),
 	}
 }
@@ -147,10 +152,20 @@ func (a *Analytics) orgID(ctx context.Context, sessionID, orgName string) string
 	key := strings.ToLower(orgName)
 	a.orgsMu.Lock()
 	defer a.orgsMu.Unlock()
-	lookup, seen := a.orgs[key]
-	retry := !lookup.retryAt.IsZero() && !a.now().Before(lookup.retryAt)
-	if seen && !retry || !seen && len(a.orgs) >= maxOrgs {
-		return lookup.id
+
+	// Already read, or a read is in progress
+	if id, ok := a.orgs[key]; ok {
+		return id
+	}
+	// Failed recently: wait out the retry delay
+	if retryAt, ok := a.failed[key]; ok {
+		if a.now().Before(retryAt) {
+			return ""
+		}
+		delete(a.failed, key)
+	}
+	if len(a.orgs) >= maxOrgs {
+		return ""
 	}
 	select {
 	case a.orgLookupSlots <- struct{}{}:
@@ -160,29 +175,50 @@ func (a *Analytics) orgID(ctx context.Context, sessionID, orgName string) string
 		return ""
 	}
 
-	a.orgs[key] = orgLookup{}
+	a.orgs[key] = ""
 	go func() {
 		defer func() { <-a.orgLookupSlots }()
 		a.readOrgIDInBackground(context.WithoutCancel(ctx), sessionID, orgName)
 	}()
 	return ""
-
 }
 
 func (a *Analytics) readOrgIDInBackground(ctx context.Context, sessionID, orgName string) {
 	ctx, cancel := context.WithTimeout(ctx, orgLookupTimeout)
 	defer cancel()
-	lookup := orgLookup{}
 	orgID, err := a.lookupOrgID(ctx, sessionID, orgName)
-	if err != nil {
-		a.logger.Warnf("MCP analytics: reading organization %q: %v", orgName, err)
-		lookup.retryAt = a.now().Add(orgLookupRetryAfter)
-	} else {
-		lookup.id = orgID
+	if err == nil && orgID == "" {
+		err = errors.New("the organization has no ID")
 	}
+	key := strings.ToLower(orgName)
+
 	a.orgsMu.Lock()
 	defer a.orgsMu.Unlock()
-	a.orgs[strings.ToLower(orgName)] = lookup
+	if err != nil {
+		a.logger.Warnf("MCP analytics: reading organization %q: %v", orgName, err)
+		// Drop the in-progress marker so a failed name doesn't count toward maxOrgs
+		delete(a.orgs, key)
+		a.rememberFailure(key)
+		return
+	}
+	a.orgs[key] = orgID
+}
+
+// rememberFailure records a failed read so it isn't retried before the retry
+// delay. a.orgsMu must be held.
+func (a *Analytics) rememberFailure(key string) {
+	now := a.now()
+	if len(a.failed) >= maxFailedOrgs {
+		for name, retryAt := range a.failed {
+			if !now.Before(retryAt) {
+				delete(a.failed, name)
+			}
+		}
+		if len(a.failed) >= maxFailedOrgs {
+			return
+		}
+	}
+	a.failed[key] = now.Add(orgLookupRetryAfter)
 }
 
 func readOrgID(ctx context.Context, sessionID, orgName string) (string, error) {

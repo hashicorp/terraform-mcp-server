@@ -175,8 +175,8 @@ func waitForLookup(t *testing.T, analytics *Analytics, orgName string) {
 	require.Eventually(t, func() bool {
 		analytics.orgsMu.Lock()
 		defer analytics.orgsMu.Unlock()
-		lookup := analytics.orgs[orgName]
-		return lookup.id != "" || !lookup.retryAt.IsZero()
+		_, failed := analytics.failed[orgName]
+		return analytics.orgs[orgName] != "" || failed
 	}, time.Second, time.Millisecond)
 }
 
@@ -428,4 +428,128 @@ func TestOrgLookupReturnsPromptlyWhenAllSlotsAreBusy(t *testing.T) {
 	assert.Empty(t, analytics.orgID(context.Background(), "", "overflow-org"))
 	waitForLookup(t, analytics, "overflow-org")
 	assert.Equal(t, int32(maxOrgLookups+1), lookups.Load())
+}
+
+// A failed read must not use up the room for organizations that work. Before,
+// failed names stayed in the map, so enough typos filled it and no new
+// organization got an ID until a restart.
+func TestFailedOrganizationsDoNotFillTheOrgLimit(t *testing.T) {
+	posthogServer := &fakePostHog{}
+	analytics := startAgainst(t, posthogServer)
+	defer analytics.Close()
+
+	// Leave room for exactly one more organization
+	analytics.orgsMu.Lock()
+	for i := 0; i < maxOrgs-1; i++ {
+		analytics.orgs[fmt.Sprintf("known-%d", i)] = "org-known"
+	}
+	analytics.orgsMu.Unlock()
+
+	analytics.lookupOrgID = func(_ context.Context, _ string, orgName string) (string, error) {
+		if orgName == "good-org" {
+			return "org-good", nil
+		}
+		return "", errors.New("not found")
+	}
+
+	for i := 0; i < 5; i++ {
+		typo := fmt.Sprintf("typo-%d", i)
+		assert.Empty(t, analytics.orgID(context.Background(), "", typo))
+		waitForLookup(t, analytics, typo)
+	}
+
+	analytics.orgsMu.Lock()
+	assert.Len(t, analytics.orgs, maxOrgs-1, "failed names must not stay in the org map")
+	assert.Len(t, analytics.failed, 5)
+	analytics.orgsMu.Unlock()
+
+	// A real organization still gets its ID
+	assert.Empty(t, analytics.orgID(context.Background(), "", "good-org"))
+	waitForLookup(t, analytics, "good-org")
+	assert.Equal(t, "org-good", analytics.orgID(context.Background(), "", "good-org"))
+}
+
+func TestAFailedReadIsForgottenAfterTheRetryDelay(t *testing.T) {
+	analytics := startAgainst(t, &fakePostHog{})
+	defer analytics.Close()
+
+	now := time.Now()
+	analytics.now = func() time.Time { return now }
+
+	var fail atomic.Bool
+	fail.Store(true)
+	analytics.lookupOrgID = func(context.Context, string, string) (string, error) {
+		if fail.Load() {
+			return "", errors.New("not found")
+		}
+		return "org-acme", nil
+	}
+
+	assert.Empty(t, analytics.orgID(context.Background(), "", "acme"))
+	waitForLookup(t, analytics, "acme")
+
+	analytics.orgsMu.Lock()
+	assert.Contains(t, analytics.failed, "acme")
+	analytics.orgsMu.Unlock()
+
+	// After the delay the read is tried again, and when it works the failure is gone
+	fail.Store(false)
+	now = now.Add(orgLookupRetryAfter)
+	assert.Empty(t, analytics.orgID(context.Background(), "", "acme"))
+	waitForLookup(t, analytics, "acme")
+
+	analytics.orgsMu.Lock()
+	assert.NotContains(t, analytics.failed, "acme")
+	assert.Equal(t, "org-acme", analytics.orgs["acme"])
+	analytics.orgsMu.Unlock()
+}
+
+func TestRememberedFailuresAreBounded(t *testing.T) {
+	analytics := startAgainst(t, &fakePostHog{})
+	defer analytics.Close()
+
+	now := time.Now()
+	analytics.now = func() time.Time { return now }
+	analytics.lookupOrgID = func(context.Context, string, string) (string, error) {
+		return "", errors.New("not found")
+	}
+
+	t.Run("full of recent failures: new ones are not remembered", func(t *testing.T) {
+		analytics.orgsMu.Lock()
+		analytics.failed = map[string]time.Time{}
+		for i := 0; i < maxFailedOrgs; i++ {
+			analytics.failed[fmt.Sprintf("old-%d", i)] = now.Add(time.Minute)
+		}
+		analytics.orgsMu.Unlock()
+
+		assert.Empty(t, analytics.orgID(context.Background(), "", "new-typo"))
+		require.Eventually(t, func() bool {
+			analytics.orgsMu.Lock()
+			defer analytics.orgsMu.Unlock()
+			_, inProgress := analytics.orgs["new-typo"]
+			return !inProgress
+		}, time.Second, time.Millisecond)
+
+		analytics.orgsMu.Lock()
+		defer analytics.orgsMu.Unlock()
+		assert.Len(t, analytics.failed, maxFailedOrgs, "must not grow past the limit")
+		assert.NotContains(t, analytics.failed, "new-typo")
+	})
+
+	t.Run("expired failures are cleared to make room", func(t *testing.T) {
+		analytics.orgsMu.Lock()
+		analytics.failed = map[string]time.Time{}
+		for i := 0; i < maxFailedOrgs; i++ {
+			analytics.failed[fmt.Sprintf("old-%d", i)] = now.Add(-time.Minute)
+		}
+		analytics.orgsMu.Unlock()
+
+		assert.Empty(t, analytics.orgID(context.Background(), "", "other-typo"))
+		waitForLookup(t, analytics, "other-typo")
+
+		analytics.orgsMu.Lock()
+		defer analytics.orgsMu.Unlock()
+		assert.Len(t, analytics.failed, 1)
+		assert.Contains(t, analytics.failed, "other-typo")
+	})
 }
