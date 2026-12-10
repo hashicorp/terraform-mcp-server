@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -90,32 +91,64 @@ func TestAFailedOrganizationReadIsRetriedLater(t *testing.T) {
 		elapsed    time.Duration
 		wantLookup int
 	}{
-		{name: "not before the retry delay", elapsed: orgLookupRetryAfter - time.Second, wantLookup: 1},
-		{name: "after the retry delay", elapsed: orgLookupRetryAfter, wantLookup: 2},
+		{
+			name:       "not before the retry delay",
+			elapsed:    orgLookupRetryAfter - time.Second,
+			wantLookup: 1,
+		},
+		{
+			name:       "after the retry delay",
+			elapsed:    orgLookupRetryAfter,
+			wantLookup: 2,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			posthogServer := &fakePostHog{}
 			analytics := startAgainst(t, posthogServer)
+
 			now := time.Now()
 			analytics.now = func() time.Time { return now }
+
 			var lookups atomic.Int32
-			analytics.lookupOrgID = func(context.Context, string, string) (string, error) {
+			analytics.lookupOrgID = func(
+				context.Context,
+				string,
+				string,
+			) (string, error) {
 				lookups.Add(1)
 				return "", errors.New("not found")
-
 			}
+
 			session := connectToInstrumentedServer(t, analytics)
 			defer session.Close()
 
+			// First call starts a lookup. Wait until its failure is cached.
 			callWithOrg(t, session, "acme-typo")
 			waitForLookup(t, analytics, "acme-typo")
+
+			// Advance the fake clock and make the second call.
 			now = now.Add(test.elapsed)
 			callWithOrg(t, session, "acme-typo")
 
-			analytics.Close()
+			if test.wantLookup == 2 {
+				// Wait for the retry to start.
+				require.Eventually(t, func() bool {
+					return lookups.Load() == 2
+				}, time.Second, time.Millisecond)
+
+				// Wait until the retry finishes updating the cache.
+				waitForLookup(t, analytics, "acme-typo")
+			}
 
 			assert.Equal(t, int32(test.wantLookup), lookups.Load())
-			assert.Equal(t, []map[string]any{{"terraform_org_name": "acme-typo"}, {"terraform_org_name": "acme-typo"}}, orgTags(t, posthogServer))
+
+			// Flush events before checking what PostHog received.
+			analytics.Close()
+
+			assert.Equal(t, []map[string]any{
+				{"terraform_org_name": "acme-typo"},
+				{"terraform_org_name": "acme-typo"},
+			}, orgTags(t, posthogServer))
 		})
 	}
 }
@@ -328,4 +361,71 @@ func (f *fakePostHog) eventProperties(t *testing.T, name string) []map[string]an
 	}
 	require.NotEmpty(t, found, "events received: %v", f.events)
 	return found
+}
+
+func TestOrgLookupReturnsPromptlyWhenAllSlotsAreBusy(t *testing.T) {
+	posthogServer := &fakePostHog{}
+	analytics := startAgainst(t, posthogServer)
+	defer analytics.Close()
+
+	// Keep every lookup running until the test releases it.
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseLookups := func() {
+		releaseOnce.Do(func() { close(release) })
+	}
+	t.Cleanup(releaseLookups)
+
+	var lookups atomic.Int32
+	analytics.lookupOrgID = func(
+		_ context.Context,
+		_ string,
+		_ string,
+	) (string, error) {
+		lookups.Add(1)
+		<-release
+		return "org-test", nil
+	}
+
+	// Start enough distinct lookups to occupy every slot.
+	for i := 0; i < maxOrgLookups; i++ {
+		orgName := fmt.Sprintf("org-%d", i)
+		assert.Empty(t, analytics.orgID(context.Background(), "", orgName))
+	}
+
+	require.Eventually(t, func() bool {
+		return lookups.Load() == int32(maxOrgLookups)
+	}, time.Second, time.Millisecond)
+
+	// One more org must return promptly rather than waiting for a slot.
+	returned := make(chan string, 1)
+	go func() {
+		returned <- analytics.orgID(context.Background(), "", "overflow-org")
+	}()
+
+	select {
+	case id := <-returned:
+		assert.Empty(t, id)
+	case <-time.After(time.Second):
+		t.Fatal("orgID blocked while all lookup slots were busy")
+	}
+
+	// The rejected org must not be left marked as an in-progress lookup.
+	analytics.orgsMu.Lock()
+	_, cached := analytics.orgs["overflow-org"]
+	analytics.orgsMu.Unlock()
+	assert.False(t, cached)
+
+	// Release and wait for every started lookup to finish.
+	releaseLookups()
+	for i := 0; i < maxOrgLookups; i++ {
+		waitForLookup(t, analytics, fmt.Sprintf("org-%d", i))
+	}
+
+	assert.Equal(t, int32(maxOrgLookups), lookups.Load())
+
+	// Once a slot is free, a later call can start the previously skipped lookup.
+	assert.Empty(t, analytics.orgID(context.Background(), "", "overflow-org"))
+	waitForLookup(t, analytics, "overflow-org")
+	assert.Equal(t, int32(maxOrgLookups+1), lookups.Load())
 }

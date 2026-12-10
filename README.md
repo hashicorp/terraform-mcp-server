@@ -808,6 +808,7 @@ Each tool call is sent with:
 - The model making the call, from the client or an added `llm_model` argument.
 - The HCP Terraform organization, for calls that take a `terraform_org_name` argument: its lowercased name as `terraform_org_name`, and its ID as `terraform_org_id`. The server reads each organization's ID in the background, so tool results are never delayed: the first calls for an organization go without the ID, and a failed read is retried after 10 minutes.
 - The deployment's environment as `environment`, when `MCP_POSTHOG_ENVIRONMENT` is set.
+- `terraform_org_name` is supplied by the caller and is not necessarily verified. `terraform_org_id` is added only after a successful background lookup and may be absent from early events or after lookup failures.
 
 Tool handlers never see the added arguments. Tool arguments, results and error messages, and the user's prompt, are never sent.
 

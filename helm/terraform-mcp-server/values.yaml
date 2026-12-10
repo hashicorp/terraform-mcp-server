@@ -123,4 +123,4 @@ posthog:
   # e.g. https://eu.i.posthog.com. empty uses PostHog's US host.
   host: ""
   # sent as the environment property on each event, e.g. dev, staging or prod.
-  environment: ""  
+  environment: ""

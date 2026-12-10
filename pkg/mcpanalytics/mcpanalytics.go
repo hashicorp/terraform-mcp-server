@@ -26,21 +26,27 @@ import (
 const shutdownTimeout = 2 * time.Second
 
 const (
+	// orgLookupTimeout only limits the org read itself. Setting up the HCP
+	// Terraform client is not covered, so if HCP Terraform is down a lookup can
+	// take about 43 seconds. The lookup keeps its slot until it finishes, so only
+	// a few lookups can run at the same time
 	orgLookupTimeout    = 2 * time.Second
 	orgLookupRetryAfter = 10 * time.Minute
 	maxOrgs             = 10000
+	maxOrgLookups       = 16
 )
 
 // Analytics sends tool calls to PostHog. A nil *Analytics sends nothing, so
 // callers need no check of their own.
 type Analytics struct {
-	client      posthog.Client
-	logger      *log.Logger
-	environment string
-	lookupOrgID func(ctx context.Context, sessionID, orgName string) (string, error)
-	now         func() time.Time
-	orgsMu      sync.Mutex
-	orgs        map[string]orgLookup
+	client         posthog.Client
+	logger         *log.Logger
+	environment    string
+	lookupOrgID    func(ctx context.Context, sessionID, orgName string) (string, error)
+	now            func() time.Time
+	orgsMu         sync.Mutex
+	orgs           map[string]orgLookup
+	orgLookupSlots chan struct{}
 }
 
 // orgLookup is an organization's ID once read, or when to read it again after
@@ -68,12 +74,13 @@ func Start(logger *log.Logger) *Analytics {
 	}
 	logger.Infof("Sending MCP analytics to PostHog")
 	return &Analytics{
-		client:      client,
-		logger:      logger,
-		environment: strings.TrimSpace(os.Getenv("MCP_POSTHOG_ENVIRONMENT")),
-		lookupOrgID: readOrgID,
-		now:         time.Now,
-		orgs:        map[string]orgLookup{},
+		client:         client,
+		logger:         logger,
+		environment:    strings.TrimSpace(os.Getenv("MCP_POSTHOG_ENVIRONMENT")),
+		lookupOrgID:    readOrgID,
+		now:            time.Now,
+		orgs:           map[string]orgLookup{},
+		orgLookupSlots: make(chan struct{}, maxOrgLookups),
 	}
 }
 
@@ -145,9 +152,21 @@ func (a *Analytics) orgID(ctx context.Context, sessionID, orgName string) string
 	if seen && !retry || !seen && len(a.orgs) >= maxOrgs {
 		return lookup.id
 	}
+	select {
+	case a.orgLookupSlots <- struct{}{}:
+		// A slot is available.
+	default:
+		// Do not block the tool response. A later call can retry.
+		return ""
+	}
+
 	a.orgs[key] = orgLookup{}
-	go a.readOrgIDInBackground(context.WithoutCancel(ctx), sessionID, orgName)
+	go func() {
+		defer func() { <-a.orgLookupSlots }()
+		a.readOrgIDInBackground(context.WithoutCancel(ctx), sessionID, orgName)
+	}()
 	return ""
+
 }
 
 func (a *Analytics) readOrgIDInBackground(ctx context.Context, sessionID, orgName string) {

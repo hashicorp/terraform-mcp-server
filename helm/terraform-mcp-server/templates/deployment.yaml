@@ -121,7 +121,7 @@ spec:
               value: {{ .environment | quote }}
             {{- end }}
             {{- end }}
-            {{- end }}                          
+            {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}
