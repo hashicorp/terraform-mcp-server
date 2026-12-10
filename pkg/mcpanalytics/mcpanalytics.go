@@ -27,10 +27,12 @@ import (
 const shutdownTimeout = 2 * time.Second
 
 const (
-	// orgLookupTimeout only limits the org read itself. Setting up the HCP
-	// Terraform client is not covered, so if HCP Terraform is down a lookup can
-	// take about 43 seconds. The lookup keeps its slot until it finishes, so only
-	// a few lookups can run at the same time
+	// orgLookupTimeout only limits the org read itself, not the setup of the
+	// HCP Terraform client. If HCP Terraform refuses connections or returns
+	// errors, a lookup fails in about 3 seconds. If it accepts the connection
+	// and never answers, a lookup can take about 43 seconds (4 tries of 10
+	// seconds each). A lookup keeps its slot until it finishes, so at most
+	// maxOrgLookups run at the same time
 	orgLookupTimeout    = 2 * time.Second
 	orgLookupRetryAfter = 10 * time.Minute
 	// maxOrgs limits the organizations whose ID was read. Failed reads don't
