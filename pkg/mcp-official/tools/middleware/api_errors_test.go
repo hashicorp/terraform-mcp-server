@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/go-tfe"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -142,6 +143,7 @@ func TestClassifyAPIError(t *testing.T) {
 		{name: "registry rate limited", err: fmt.Errorf("searching modules: %w", &tfeclient.RegistryError{StatusCode: http.StatusTooManyRequests}), want: apiError{Code: APIErrorRateLimited, Status: http.StatusTooManyRequests}, wantOK: true},
 		{name: "registry 500", err: &tfeclient.RegistryError{StatusCode: http.StatusInternalServerError}, want: apiError{Code: APIErrorUnavailable, Status: http.StatusInternalServerError}, wantOK: true},
 		{name: "registry 503", err: &tfeclient.RegistryError{StatusCode: http.StatusServiceUnavailable}, want: apiError{Code: APIErrorUnavailable, Status: http.StatusServiceUnavailable}, wantOK: true},
+		{name: "breaker open", err: fmt.Errorf("getting Terraform client: %w", &tfeclient.BreakerOpenError{Address: "https://app.terraform.io", RetryAfter: 20 * time.Second}), want: apiError{Code: APIErrorUnavailable, Status: http.StatusServiceUnavailable}, wantOK: true},
 		{name: "registry 400 is not guessed", err: &tfeclient.RegistryError{StatusCode: http.StatusBadRequest}},
 		{name: "plain error is not guessed", err: errors.New("invalid attribute")},
 		{name: "network error is not guessed", err: context.DeadlineExceeded},

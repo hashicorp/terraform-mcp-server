@@ -12,6 +12,7 @@ IMPROVEMENTS
 * Missing or rejected tokens, organization allowlist denials and rate limit hits are logged as structured `security event` warnings with `component: mcp-security`, `event`, `request_id` and `client_ip` fields, plus `tool`, `organization` and `reason` when known. The client IP is logged even when `MCP_FORWARD_CLIENT_IP` is off, and the token is never logged. [666](https://github.com/hashicorp/terraform-mcp-server/pull/666)
 * HCPT and TFE calls no longer hang for minutes when the API is down. A failed call now gets 3 short retries instead of go-tfe's 30, token checks in the HTTP middleware give up after 15 seconds, and tool calls on the server are canceled after 2 minutes. Set `MCP_TOOL_CALL_TIMEOUT` to change that.
 * OTel metrics now include a `service.instance.id` label, so each server replica is reported separately.
+* Calls to HCP Terraform / TFE go through a circuit breaker. After 5 `502`s, `503`s, `504`s or network errors in a row, or as soon as a read keeps getting `503`s like during HCPT maintenance, calls fail right away for 30 seconds instead of waiting on the API, then one call goes through to check if it's back. Tool calls get the `unavailable` error code and the token check returns a `503` with `Retry-After`. Set `MCP_TFE_BREAKER_THRESHOLD` and `MCP_TFE_BREAKER_COOLDOWN` to tune it, `0` turns it off. [692](https://github.com/hashicorp/terraform-mcp-server/pull/692)
 
 # 1.5.0
 

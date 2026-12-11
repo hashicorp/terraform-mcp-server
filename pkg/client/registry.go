@@ -203,11 +203,19 @@ type idempotentMarkTransport struct {
 }
 
 func (t *idempotentMarkTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	switch req.Method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPut, http.MethodDelete:
+	if isIdempotent(req.Method) {
 		req = req.WithContext(context.WithValue(req.Context(), idempotentRequestKey{}, true))
 	}
 	return t.next.RoundTrip(req)
+}
+
+// isIdempotent reports whether a request with this method is safe to send twice
+func isIdempotent(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPut, http.MethodDelete:
+		return true
+	}
+	return false
 }
 
 // RegistryError is returned for any non-200 from the registry, so we can tell

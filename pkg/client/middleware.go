@@ -213,6 +213,9 @@ func OrganizationAllowlistMiddleware(allowlist []string, logger *log.Logger) fun
 			defer cancel()
 
 			lister, err := organizationListerForRequest(ctx, token, logger)
+			if writeBreakerOpen(w, err) {
+				return
+			}
 			if err != nil {
 				logger.WithError(err).Error("Failed to initialize organization allowlist client")
 				http.Error(w, "Failed to validate organization allowlist", http.StatusBadGateway)
@@ -220,6 +223,9 @@ func OrganizationAllowlistMiddleware(allowlist []string, logger *log.Logger) fun
 			}
 
 			allowed, err := tokenHasAllowedOrganization(ctx, lister, allowedOrganizations)
+			if writeBreakerOpen(w, err) {
+				return
+			}
 			if err != nil {
 				if errors.Is(err, tfe.ErrUnauthorized) {
 					LogSecurityEvent(r.Context(), logger, SecurityEvent{
@@ -274,6 +280,9 @@ func RequireTerraformTokenMiddleware(logger *log.Logger) func(http.Handler) http
 			defer cancel()
 
 			lister, err := organizationListerForRequest(ctx, token, logger)
+			if writeBreakerOpen(w, err) {
+				return
+			}
 			if err != nil {
 				if logger != nil {
 					logger.WithError(err).Error("Failed to initialize token validation client")
@@ -284,6 +293,9 @@ func RequireTerraformTokenMiddleware(logger *log.Logger) func(http.Handler) http
 			if _, err := lister.List(ctx, &tfe.OrganizationListOptions{
 				ListOptions: tfe.ListOptions{PageSize: 1},
 			}); err != nil {
+				if writeBreakerOpen(w, err) {
+					return
+				}
 				if errors.Is(err, tfe.ErrUnauthorized) {
 					LogSecurityEvent(r.Context(), logger, SecurityEvent{
 						Event:  SecurityEventInvalidToken,
@@ -302,6 +314,20 @@ func RequireTerraformTokenMiddleware(logger *log.Logger) func(http.Handler) http
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// writeBreakerOpen returns a 503 with Retry-After when the TFE breaker is open,
+// so the client knows HCPT is down and when to try again instead of getting a
+// generic 502. returns false for any other error
+func writeBreakerOpen(w http.ResponseWriter, err error) bool {
+	var open *BreakerOpenError
+	if !errors.As(err, &open) {
+		return false
+	}
+	seconds := max(1, int(open.RetryAfter.Round(time.Second)/time.Second))
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	http.Error(w, "The Terraform API is unavailable right now, try again later", http.StatusServiceUnavailable)
+	return true
 }
 
 var organizationListerForRequest = func(ctx context.Context, token string, logger *log.Logger) (organizationLister, error) {
