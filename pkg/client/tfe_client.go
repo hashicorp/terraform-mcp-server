@@ -67,6 +67,13 @@ func newTfeClient(terraformAddress string, terraformSkipTLSVerify bool, terrafor
 
 	client, err := tfe.NewClient(config)
 	if err != nil {
+		// the breaker already logs once when it opens, so we skip logging
+		// every request it turns away
+		var open *BreakerOpenError
+		if errors.As(err, &open) {
+			logger.Debugf("Skipping the TFE client, the circuit breaker is open: %v", err)
+			return nil, fmt.Errorf("creating TFE client, %w", err)
+		}
 		logger.Warnf("Failed to create a Terraform Cloud/Enterprise client: %v", err)
 		return nil, utils.LogAndReturnError(logger, "creating TFE client", err)
 	}
@@ -82,10 +89,13 @@ func newTfeClient(terraformAddress string, terraformSkipTLSVerify bool, terrafor
 // consumes the config and does not expose the headers back, so the tests assert against
 // the *tfe.Config returned here instead.
 func buildTFEConfig(terraformAddress string, terraformSkipTLSVerify bool, terraformToken string, clientIP string, logger *log.Logger) *tfe.Config {
+	// keep RetryServerErrors off. go-tfe retries server errors 30 times with a
+	// linear backoff, about 6 min total, which is what held every request open
+	// during the HCPT outage. createTFEHTTPClient does a few quick retries instead
 	config := &tfe.Config{
 		Address:           terraformAddress,
 		Token:             terraformToken,
-		RetryServerErrors: true,
+		RetryServerErrors: false,
 		Headers:           make(http.Header),
 	}
 
@@ -101,9 +111,9 @@ func buildTFEConfig(terraformAddress string, terraformSkipTLSVerify bool, terraf
 	}
 
 	// HCP Terraform and Terraform Enterprise may return temporary signed Archivist
-	// URLs for logs and artifacts. CreateHTTPClient redacts sensitive path and query
+	// URLs for logs and artifacts. createTFEHTTPClient redacts sensitive path and query
 	// components before the retry client writes request, retry, or failure messages.
-	config.HTTPClient = CreateHTTPClient(terraformSkipTLSVerify, logger)
+	config.HTTPClient = withTFEBreaker(createTFEHTTPClient(terraformSkipTLSVerify, logger), terraformAddress, logger)
 	return config
 }
 
@@ -251,4 +261,23 @@ func terraformTokenForRequest(ctx context.Context, terraformAddress string, logg
 	}
 	logger.Debug("Using TFE_TOKEN from credentials.tfrc.json")
 	return token, nil
+}
+
+// HasTerraformToken reports whether a Terraform token is available for this
+// request. It checks the same sources, in the same order, as
+// CreateTfeClientForSession (request context, TFE_TOKEN, credentials.tfrc.json)
+// but does not build a client or call the TFE API.
+func HasTerraformToken(ctx context.Context, logger *log.Logger) bool {
+	if token, _ := ctx.Value(contextKey(TerraformToken)).(string); token != "" {
+		return true
+	}
+	if utils.GetEnv(TerraformToken, "") != "" {
+		return true
+	}
+	address, _ := ctx.Value(contextKey(TerraformAddress)).(string)
+	if address == "" {
+		address = utils.GetEnv(TerraformAddress, DefaultTerraformAddress)
+	}
+	token, err := ReadCredentialsFile(extractHostname(address), logger)
+	return err == nil && token != ""
 }

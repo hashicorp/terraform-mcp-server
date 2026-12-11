@@ -306,3 +306,18 @@ func TestSendRegistryCall(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateHTTPClientDoesNotRetryServerErrors(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	resp, err := CreateHTTPClient(false, nil).Get(server.URL)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	assert.Equal(t, 1, calls, "registry calls keep their old behavior")
+}

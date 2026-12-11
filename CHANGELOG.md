@@ -1,9 +1,19 @@
 # Unreleased
 
+BREAKING CHANGES
+
+* The server now runs on the official MCP Go SDK by default, for both stdio and streamable HTTP. Tool responses that used a JSON:API envelope are now flat JSON, and hand-written HTTP clients must send `Accept: application/json, text/event-stream`. Set `TF_X_OFFICIAL_SDK_ENABLED=false` to fall back to the previous server. The fallback is temporary.
+
 IMPROVEMENTS
 
 * Helm chart runs the server with secure defaults: non-root user 65532, read-only root filesystem, no privilege escalation, all capabilities dropped and the RuntimeDefault seccomp profile. [663](https://github.com/hashicorp/terraform-mcp-server/pull/663)
 * Release binaries now include `windows_arm64`, and the README links to the prebuilt binaries on releases.hashicorp.com. [672](https://github.com/hashicorp/terraform-mcp-server/pull/672)
+* On the official server, `tools/list`, `prompts/list`, `resources/list`, `resources/templates/list`, `resources/read` and `server/discover` return the `ttlMs` and `cacheScope` cache hints from MCP protocol 2026-07-28, so clients can cache them for an hour instead of asking again on every connection. Older clients ignore the fields. [669](https://github.com/hashicorp/terraform-mcp-server/pull/669)
+* Missing or rejected tokens, organization allowlist denials and rate limit hits are logged as structured `security event` warnings with `component: mcp-security`, `event`, `request_id` and `client_ip` fields, plus `tool`, `organization` and `reason` when known. The client IP is logged even when `MCP_FORWARD_CLIENT_IP` is off, and the token is never logged. [666](https://github.com/hashicorp/terraform-mcp-server/pull/666)
+* HCPT and TFE calls no longer hang for minutes when the API is down. A failed call now gets 3 short retries instead of go-tfe's 30, token checks in the HTTP middleware give up after 15 seconds, and tool calls on the server are canceled after 2 minutes. Set `MCP_TOOL_CALL_TIMEOUT` to change that.
+* OTel metrics now include a `service.instance.id` label, so each server replica is reported separately.
+* Calls to HCP Terraform / TFE go through a circuit breaker. After 5 `502`s, `503`s, `504`s or network errors in a row, or as soon as a read keeps getting `503`s like during HCPT maintenance, calls fail right away for 30 seconds instead of waiting on the API, then one call goes through to check if it's back. Tool calls get the `unavailable` error code and the token check returns a `503` with `Retry-After`. Set `MCP_TFE_BREAKER_THRESHOLD` and `MCP_TFE_BREAKER_COOLDOWN` to tune it, `0` turns it off. [692](https://github.com/hashicorp/terraform-mcp-server/pull/692)
+* Add optional MCP analytics through PostHog. Setting `MCP_POSTHOG_PROJECT_TOKEN` (or `posthog.projectToken` or `posthog.existingSecret` in the Helm chart) sends each tool call's name, duration, whether it failed, client, session, organization, optional environment, and the agent's stated reason to that PostHog project. Tool arguments, results and error messages are never sent, and nothing is sent without a token.
 
 # 1.5.0
 

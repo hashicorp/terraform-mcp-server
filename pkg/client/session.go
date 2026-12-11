@@ -5,6 +5,7 @@ package client
 
 import (
 	"context"
+	"errors"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -20,7 +21,13 @@ func NewSessionHandler(ctx context.Context, sessionID string, logger *log.Logger
 
 	// Create both TFE and HTTP clients for the session
 	tfeClient, err := CreateTfeClientForSession(ctx, sessionID, logger)
-	if err != nil {
+	var open *BreakerOpenError
+	switch {
+	case errors.As(err, &open):
+		// the breaker already logged when it opened. tool calls build the
+		// client again once it's closed
+		logger.Debug("Skipping the session's TFE client, the circuit breaker is open")
+	case err != nil:
 		logger.WithError(err).Error("NewSessionHandler failed to create TFE client")
 	}
 

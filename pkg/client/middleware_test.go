@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/go-tfe"
 	log "github.com/sirupsen/logrus"
@@ -1486,6 +1487,80 @@ func TestLoadClientIPConfigFromEnv(t *testing.T) {
 			cfg := LoadClientIPConfigFromEnv()
 			assert.Equal(t, tc.wantMethod, cfg.Method)
 			assert.Equal(t, tc.wantHops, cfg.TrustedHops)
+		})
+	}
+}
+
+// slowOrganizationLister acts like HCPT hanging during an outage
+type slowOrganizationLister struct{}
+
+func (slowOrganizationLister) List(ctx context.Context, _ *tfe.OrganizationListOptions) (*tfe.OrganizationList, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestTokenValidationTimesOut(t *testing.T) {
+	logger := log.New()
+	logger.SetOutput(io.Discard)
+
+	originalTimeout := tokenValidationTimeout
+	tokenValidationTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { tokenValidationTimeout = originalTimeout })
+
+	originalLister := organizationListerForRequest
+	organizationListerForRequest = func(context.Context, string, *log.Logger) (organizationLister, error) {
+		return slowOrganizationLister{}, nil
+	}
+	t.Cleanup(func() { organizationListerForRequest = originalLister })
+
+	t.Setenv(RequireTokenEnv, "true")
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("the request shouldn't get through when the token can't be checked")
+	})
+
+	for name, handler := range map[string]http.Handler{
+		"require token":          RequireTerraformTokenMiddleware(logger)(next),
+		"organization allowlist": OrganizationAllowlistMiddleware([]string{"my-org"}, logger)(next),
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+			req.Header.Set("Authorization", "Bearer user-token")
+			rr := httptest.NewRecorder()
+
+			start := time.Now()
+			handler.ServeHTTP(rr, req)
+
+			assert.Less(t, time.Since(start), time.Second)
+			assert.Equal(t, http.StatusBadGateway, rr.Code)
+		})
+	}
+}
+
+func TestTokenValidationWhileBreakerIsOpen(t *testing.T) {
+	logger := log.New()
+	logger.SetOutput(io.Discard)
+
+	useFakeOrganizationLister(t, &fakeOrganizationLister{
+		err: &BreakerOpenError{Address: "https://app.terraform.io", RetryAfter: 20 * time.Second},
+	})
+	t.Setenv(RequireTokenEnv, "true")
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("the request shouldn't get through when the token can't be checked")
+	})
+
+	for name, handler := range map[string]http.Handler{
+		"require token":          RequireTerraformTokenMiddleware(logger)(next),
+		"organization allowlist": OrganizationAllowlistMiddleware([]string{"my-org"}, logger)(next),
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+			req.Header.Set("Authorization", "Bearer user-token")
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, req)
+
+			assert.Equal(t, http.StatusServiceUnavailable, rr.Code)
+			assert.Equal(t, "20", rr.Header().Get("Retry-After"))
+			assert.Contains(t, rr.Body.String(), "unavailable")
 		})
 	}
 }

@@ -7,11 +7,16 @@ GO=go
 DOCKER=docker
 
 TARGET_DIR ?= $(CURDIR)/dist
+LOADTEST_ENDPOINT ?= http://localhost:8080/mcp
+LOADTEST_WORKERS ?= 2
+LOADTEST_QPS ?= 2
+LOADTEST_DURATION ?= 30s
+LOADTEST_FLAGS ?=
 
 # Build flags
 LDFLAGS=-ldflags="-s -w"
 
-.PHONY: all build crt-build test test-e2e test-e2e-official-public-registry test-security clean deps docker-build run-http run-http-secure docker-run-http test-http test-hcpt cleanup-test-containers update-server-json-version help
+.PHONY: all build crt-build test test-e2e test-e2e-legacy test-security clean deps docker-build run-http run-http-secure docker-run-http loadtest test-http test-hcpt cleanup-test-containers update-server-json-version help
 
 # Default target
 all: build
@@ -38,14 +43,14 @@ test:
 test-e2e:
 	@trap '$(MAKE) cleanup-test-containers' EXIT; $(GO) test -v --tags e2e ./e2e
 
-# Run public registry tool e2e tests against the official SDK over Stdio and HTTP excluding CORS tests.
-test-e2e-official-public-registry:
-	@trap '$(MAKE) cleanup-test-containers' EXIT; TF_X_OFFICIAL_SDK_ENABLED=true $(GO) test -v --tags e2e ./e2e -run '.*/(Stdio|HTTP)$$'
+# Run e2e tests against the legacy mark3labs server (rollback path).
+test-e2e-legacy:
+	@trap '$(MAKE) cleanup-test-containers' EXIT; TF_X_OFFICIAL_SDK_ENABLED=false $(GO) test -v --tags e2e ./e2e
 
 # Run hcpt tests
 # Usage: make test-hcpt RUN=TestWorkspace
 test-hcpt:
-	$(GO) test -v ./test/terraform/... -run "$(RUN)"
+	$(GO) test -v -count=1 ./test/terraform/... -run "$(RUN)"
 
 # Clean build artifacts
 clean:
@@ -71,6 +76,11 @@ run-http-secure:
 # Run HTTP server in Docker
 docker-run-http:
 	$(DOCKER) run -p 8080:8080 --rm $(BINARY_NAME):$(VERSION) http --transport-port 8080 --transport-host 0.0.0.0
+
+# Run a load test against an existing StreamableHTTP server
+# Usage: make loadtest LOADTEST_WORKERS=20 LOADTEST_QPS=5 LOADTEST_DURATION=2m LOADTEST_FLAGS="-v"
+loadtest:
+	$(GO) run ./cmd/loadtest -workers=$(LOADTEST_WORKERS) -qps=$(LOADTEST_QPS) -duration=$(LOADTEST_DURATION) $(LOADTEST_FLAGS) "$(LOADTEST_ENDPOINT)"
 
 # Synchronise server.json version fields with version/VERSION
 update-json-version:
@@ -114,7 +124,7 @@ help:
 	@echo "  crt-build               - Build using crt-build script"
 	@echo "  test                    - Run all tests"
 	@echo "  test-e2e                - Run end-to-end tests"
-	@echo "  test-e2e-official-public-registry - Run public registry e2e tests against the official SDK over Stdio and HTTP"
+	@echo "  test-e2e-legacy         - Run end-to-end tests against the legacy mark3labs server"
 	@echo "  test-hcpt               - Run hcpt tests (optional: RUN=<pattern> to filter tests)"
 	@echo "  test-security           - Run security-related tests"
 	@echo "  test-http               - Test StreamableHTTP health endpoint"
@@ -124,6 +134,7 @@ help:
 	@echo "  run-http                - Run StreamableHTTP server locally on port 8080"
 	@echo "  run-http-secure         - Run StreamableHTTP server with security settings"
 	@echo "  docker-run-http         - Run StreamableHTTP server in Docker on port 8080"
+	@echo "  loadtest                - Run a load test (optional: LOADTEST_ENDPOINT, LOADTEST_WORKERS, LOADTEST_QPS, LOADTEST_DURATION, LOADTEST_FLAGS)"
 	@echo "  update-json-version     - Update server.json to match version/VERSION"
 	@echo "  update-gemini-version   - Update gemini-extension.json to match version/VERSION"
 	@echo "  cleanup-test-containers - Stop and remove all test containers"

@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/go-tfe"
 	"github.com/hashicorp/terraform-mcp-server/pkg/utils"
@@ -164,6 +165,11 @@ func NewSecurityHandler(handler http.Handler, allowedOrigins []string, corsMode 
 	}
 }
 
+// tokenValidationTimeout is how long we wait on HCPT to check a token. every
+// request hits this, so if HCPT is slow or down we fail fast instead of
+// leaving the request hanging
+var tokenValidationTimeout = 15 * time.Second
+
 type organizationLister interface {
 	List(ctx context.Context, options *tfe.OrganizationListOptions) (*tfe.OrganizationList, error)
 }
@@ -195,22 +201,37 @@ func OrganizationAllowlistMiddleware(allowlist []string, logger *log.Logger) fun
 
 			token := strings.TrimSpace(getTokenFromAuthHeader(r))
 			if token == "" {
-				logger.Warn("Rejecting request: organization allowlist requires Authorization bearer token")
+				LogSecurityEvent(r.Context(), logger, SecurityEvent{
+					Event:  SecurityEventMissingToken,
+					Reason: "organization allowlist requires Authorization bearer token",
+				})
 				http.Error(w, "Authorization bearer token is required", http.StatusUnauthorized)
 				return
 			}
 
-			lister, err := organizationListerForRequest(r.Context(), token, logger)
+			ctx, cancel := context.WithTimeout(r.Context(), tokenValidationTimeout)
+			defer cancel()
+
+			lister, err := organizationListerForRequest(ctx, token, logger)
+			if writeBreakerOpen(w, err) {
+				return
+			}
 			if err != nil {
 				logger.WithError(err).Error("Failed to initialize organization allowlist client")
 				http.Error(w, "Failed to validate organization allowlist", http.StatusBadGateway)
 				return
 			}
 
-			allowed, err := tokenHasAllowedOrganization(r.Context(), lister, allowedOrganizations)
+			allowed, err := tokenHasAllowedOrganization(ctx, lister, allowedOrganizations)
+			if writeBreakerOpen(w, err) {
+				return
+			}
 			if err != nil {
 				if errors.Is(err, tfe.ErrUnauthorized) {
-					logger.Warn("Rejecting request: Terraform token is unauthorized")
+					LogSecurityEvent(r.Context(), logger, SecurityEvent{
+						Event:  SecurityEventInvalidToken,
+						Reason: "Terraform token is unauthorized",
+					})
 					http.Error(w, "Terraform token is unauthorized", http.StatusUnauthorized)
 					return
 				}
@@ -219,7 +240,10 @@ func OrganizationAllowlistMiddleware(allowlist []string, logger *log.Logger) fun
 				return
 			}
 			if !allowed {
-				logger.Warn("Rejecting request: Supplied authorization token does not have access to any organizations allowed by this server")
+				LogSecurityEvent(r.Context(), logger, SecurityEvent{
+					Event:  SecurityEventOrganizationNotAllowed,
+					Reason: "token does not have access to any organizations allowed by this server",
+				})
 				http.Error(w, "Supplied authorization token does not have access to any organizations allowed by this server", http.StatusForbidden)
 				return
 			}
@@ -244,14 +268,21 @@ func RequireTerraformTokenMiddleware(logger *log.Logger) func(http.Handler) http
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			token := strings.TrimSpace(getTokenFromAuthHeader(r))
 			if token == "" {
-				if logger != nil {
-					logger.Warn("Rejecting request: Authorization bearer token is required")
-				}
+				LogSecurityEvent(r.Context(), logger, SecurityEvent{
+					Event:  SecurityEventMissingToken,
+					Reason: "Authorization bearer token is required",
+				})
 				http.Error(w, "Authorization bearer token is required", http.StatusUnauthorized)
 				return
 			}
 
-			lister, err := organizationListerForRequest(r.Context(), token, logger)
+			ctx, cancel := context.WithTimeout(r.Context(), tokenValidationTimeout)
+			defer cancel()
+
+			lister, err := organizationListerForRequest(ctx, token, logger)
+			if writeBreakerOpen(w, err) {
+				return
+			}
 			if err != nil {
 				if logger != nil {
 					logger.WithError(err).Error("Failed to initialize token validation client")
@@ -259,13 +290,17 @@ func RequireTerraformTokenMiddleware(logger *log.Logger) func(http.Handler) http
 				http.Error(w, "Failed to validate Terraform token", http.StatusBadGateway)
 				return
 			}
-			if _, err := lister.List(r.Context(), &tfe.OrganizationListOptions{
+			if _, err := lister.List(ctx, &tfe.OrganizationListOptions{
 				ListOptions: tfe.ListOptions{PageSize: 1},
 			}); err != nil {
+				if writeBreakerOpen(w, err) {
+					return
+				}
 				if errors.Is(err, tfe.ErrUnauthorized) {
-					if logger != nil {
-						logger.Warn("Rejecting request: Terraform token is unauthorized")
-					}
+					LogSecurityEvent(r.Context(), logger, SecurityEvent{
+						Event:  SecurityEventInvalidToken,
+						Reason: "Terraform token is unauthorized",
+					})
 					http.Error(w, "Terraform token is unauthorized", http.StatusUnauthorized)
 					return
 				}
@@ -279,6 +314,20 @@ func RequireTerraformTokenMiddleware(logger *log.Logger) func(http.Handler) http
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// writeBreakerOpen returns a 503 with Retry-After when the TFE breaker is open,
+// so the client knows HCPT is down and when to try again instead of getting a
+// generic 502. returns false for any other error
+func writeBreakerOpen(w http.ResponseWriter, err error) bool {
+	var open *BreakerOpenError
+	if !errors.As(err, &open) {
+		return false
+	}
+	seconds := max(1, int(open.RetryAfter.Round(time.Second)/time.Second))
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	http.Error(w, "The Terraform API is unavailable right now, try again later", http.StatusServiceUnavailable)
+	return true
 }
 
 var organizationListerForRequest = func(ctx context.Context, token string, logger *log.Logger) (organizationLister, error) {
@@ -410,13 +459,15 @@ func TerraformContextMiddleware(logger *log.Logger) func(http.Handler) http.Hand
 				}
 			}
 
-			// Capture client IP for X-Forwarded-For header forwarding
-			if utils.GetEnv(ForwardClientIP, "") == "true" {
-				clientIP := getClientIP(r, clientIPCfg)
-				if clientIP != "" {
-					ctx = context.WithValue(ctx, contextKey(ClientIPKey), clientIP)
-					logger.Debugf("Client IP captured for forwarding (method=%s): %s", clientIPCfg.Method, clientIP)
-				}
+			// The client IP always goes in the security event logs. It's only sent
+			// to HCP Terraform as X-Forwarded-For when forwarding is turned on.
+			clientIP := getClientIP(r, clientIPCfg)
+			if clientIP != "" {
+				ctx = context.WithValue(ctx, securityClientIPKey, clientIP)
+			}
+			if utils.GetEnv(ForwardClientIP, "") == "true" && clientIP != "" {
+				ctx = context.WithValue(ctx, contextKey(ClientIPKey), clientIP)
+				logger.Debugf("Client IP captured for forwarding (method=%s): %s", clientIPCfg.Method, clientIP)
 			}
 			// Call the next handler with the enriched context
 			next.ServeHTTP(w, r.WithContext(ctx))
