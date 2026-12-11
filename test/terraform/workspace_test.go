@@ -71,9 +71,9 @@ func TestCreateNoCodeWorkspace(t *testing.T) {
 	noCodeModule, err := client.RegistryNoCodeModules.Create(t.Context(), tfeOrgName, tfe.RegistryNoCodeModuleCreateOptions{
 		RegistryModule: module,
 		Enabled:        tfe.Bool(true),
-		VersionPin:     moduleVersion,
 	})
 	require.NoError(t, err, "failed to enable the test module for no-code provisioning")
+	require.Equal(t, moduleVersion, noCodeModule.VersionPin, "the no-code module should resolve its default version pin")
 	defer client.RegistryNoCodeModules.Delete(t.Context(), noCodeModule.ID)
 
 	workspaceName := randomName("nocode_workspace_")
