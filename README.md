@@ -1041,6 +1041,7 @@ terraform-mcp-server stdio
 | `make build` | Build the binary |
 | `make test` | Run all tests |
 | `make test-e2e` | Run end-to-end tests |
+| `make test-e2e-legacy` | Run end-to-end tests against the legacy rollback server |
 | `make docker-build` | Build Docker image |
 | `make run-http` | Run HTTP server locally |
 | `make docker-run-http` | Run HTTP server in Docker |
@@ -1053,11 +1054,8 @@ terraform-mcp-server stdio
 
 ## Contributing
 
-1. Fork the repository
-2. Create your feature branch
-3. Make your changes
-4. Run tests
-5. Submit a pull request
+Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for local setup, code standards,
+testing requirements, and the pull request process.
 
 ## License
 
