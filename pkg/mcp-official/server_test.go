@@ -366,6 +366,31 @@ func TestToolListVisibilityWithBearerToken(t *testing.T) {
 	}
 }
 
+func TestHTTPWriteTimeoutFollowsToolCallTimeout(t *testing.T) {
+	for value, want := range map[string]time.Duration{
+		"":      defaultToolCallTimeout + writeTimeoutHeadroom,
+		"2m":    2*time.Minute + writeTimeoutHeadroom,
+		"5s":    minWriteTimeout,
+		"0":     0,
+		"bogus": defaultToolCallTimeout + writeTimeoutHeadroom,
+	} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv(ToolCallTimeoutEnv, value)
+			got := HTTPWriteTimeout()
+			assert.Equal(t, want, got)
+			if got != 0 {
+				assert.Greater(t, got, toolCallTimeout(slog.New(slog.DiscardHandler)))
+			}
+		})
+	}
+}
+
+func TestDefaultToolCallTimeoutIsUnderClientTimeout(t *testing.T) {
+	// most MCP clients give up on a request after 60s, the TypeScript SDK's
+	// default. our timeout has to fire first so they get a real error
+	assert.Less(t, defaultToolCallTimeout, 60*time.Second)
+}
+
 func TestToolCallTimeoutFromEnv(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for value, want := range map[string]time.Duration{
@@ -380,4 +405,50 @@ func TestToolCallTimeoutFromEnv(t *testing.T) {
 			assert.Equal(t, want, toolCallTimeout(logger))
 		})
 	}
+}
+
+// A tool call that runs past the HTTP server's WriteTimeout can't write its
+// response, so the client only sees EOF. With the write timeout longer than
+// the tool call timeout the client gets our timeout error instead.
+func TestSlowToolCallOverHTTP(t *testing.T) {
+	const toolTimeout = 300 * time.Millisecond
+
+	callSlowTool := func(t *testing.T, writeTimeout time.Duration) (*mcp.CallToolResult, error) {
+		t.Helper()
+		server := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+		server.AddReceivingMiddleware(middleware.ToolCallTimeout(toolTimeout))
+		mcp.AddTool(server, &mcp.Tool{Name: "slow"}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+			<-ctx.Done()
+			return nil, nil, ctx.Err()
+		})
+
+		httpServer := httptest.NewUnstartedServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil))
+		httpServer.Config.WriteTimeout = writeTimeout
+		httpServer.Start()
+		t.Cleanup(httpServer.Close)
+
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "client", Version: "1"}, nil).Connect(t.Context(), &mcp.StreamableClientTransport{
+			Endpoint:             httpServer.URL,
+			MaxRetries:           -1,
+			DisableStandaloneSSE: true,
+		}, nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = session.Close() })
+
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		return session.CallTool(ctx, &mcp.CallToolParams{Name: "slow"})
+	}
+
+	t.Run("a write timeout shorter than the call cuts it off", func(t *testing.T) {
+		_, err := callSlowTool(t, toolTimeout/3)
+		require.Error(t, err)
+	})
+
+	t.Run("a write timeout with headroom returns the timeout error", func(t *testing.T) {
+		result, err := callSlowTool(t, toolTimeout+writeTimeoutHeadroom)
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		require.Contains(t, result.Content[0].(*mcp.TextContent).Text, `tool call "slow" timed out after 300ms`)
+	})
 }

@@ -17,7 +17,7 @@ import (
 	"github.com/hashicorp/go-tfe"
 )
 
-// Keep enough headroom below the mark3labs HTTP server's 30-second
+// Keep enough headroom below the tool call timeout and the HTTP server's
 // WriteTimeout to serialize and write a pending response.
 const verifyImportWait = 20 * time.Second
 const verifyImportInterval = 2 * time.Second

@@ -128,7 +128,7 @@ automation and interaction capabilities for Infrastructure as Code (IaC) develop
 | `MCP_TLS_KEY_FILE` |  Path to TLS key file, required for non-localhost deployment (e.g. `/path/to/key.pem`)| `""` (empty) |
 | `MCP_RATE_LIMIT_GLOBAL` | Global rate limit (format: `rps:burst`) | `10:20` |
 | `MCP_RATE_LIMIT_SESSION` | Per-session rate limit (format: `rps:burst`) | `5:10` |
-| `MCP_TOOL_CALL_TIMEOUT` | How long a single tool call can run before it's canceled, as a Go duration like `90s` or `2m`. `0` turns it off. | `2m` |
+| `MCP_TOOL_CALL_TIMEOUT` | How long a single tool call can run before it's canceled, as a Go duration like `45s` or `2m`. The default stays under the 60 second request timeout most MCP clients use. In streamable-http mode the server's write timeout is set 10 seconds longer, so the timeout error still reaches the client. `0` turns both off. | `50s` |
 | `MCP_TFE_BREAKER_THRESHOLD` | How many `502`s, `503`s, `504`s or network errors in a row from HCP Terraform / TFE open the circuit breaker. While it's open, calls fail right away instead of waiting on the API, and the token check returns a `503` with `Retry-After`. A read that keeps getting `503`s opens it right away. `0` turns it off | `5` |
 | `MCP_TFE_BREAKER_COOLDOWN` | How long the circuit breaker stays open before it lets one call through to check if the API is back, as a Go duration like `30s`. A longer `Retry-After` from the API wins | `30s` |
 | `MCP_ORGANIZATION_ALLOWLIST` | CSV list of HCP Terraform organization names allowed to access the HTTP server | `""` (empty) |

@@ -39,12 +39,33 @@ type Option func(*serverConfig)
 const cacheTTL = time.Hour
 
 // ToolCallTimeoutEnv is the max time a tool call can run, as a go duration
-// like 90s or 2m. 0 turns it off
+// like 45s or 2m. 0 turns it off, along with the HTTP write timeout
 const ToolCallTimeoutEnv = "MCP_TOOL_CALL_TIMEOUT"
 
-// defaultToolCallTimeout gives our slowest tool enough time. get_sentinel_mock
-// polls a plan export for up to a minute
-const defaultToolCallTimeout = 2 * time.Minute
+// defaultToolCallTimeout is under the 60s most mcp clients wait, so a slow
+// call gets our timeout error back instead of the client giving up first
+const defaultToolCallTimeout = 50 * time.Second
+
+// writeTimeoutHeadroom gives a call that timed out enough time to still send
+// its error back before the http server stops writing
+const writeTimeoutHeadroom = 10 * time.Second
+
+// minWriteTimeout is the 30s write timeout we had before. a shorter tool call
+// timeout won't drop it below that
+const minWriteTimeout = 30 * time.Second
+
+// HTTPWriteTimeout is the write timeout for the streamable http server. it
+// needs to be longer than the tool call timeout or a slow call gets cut off
+// and the client just sees EOF. 0 when the tool call timeout is off
+func HTTPWriteTimeout() time.Duration {
+	// toolCallTimeout warns about a bad value when the server is created, so
+	// stay quiet here
+	timeout := toolCallTimeout(slog.New(slog.DiscardHandler))
+	if timeout == 0 {
+		return 0
+	}
+	return max(timeout+writeTimeoutHeadroom, minWriteTimeout)
+}
 
 func toolCallTimeout(logger *slog.Logger) time.Duration {
 	value := strings.TrimSpace(os.Getenv(ToolCallTimeoutEnv))
