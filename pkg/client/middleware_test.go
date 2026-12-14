@@ -740,12 +740,17 @@ func TestOrganizationListerForRequestIgnoresContextAddress(t *testing.T) {
 	logger := log.New()
 	logger.SetLevel(log.ErrorLevel)
 
+	// TFE_ADDRESS points at a fake, so if the lister used the address from ctx
+	// instead it would fail to build its client
+	server, pings := fakeTerraform(t)
+	t.Setenv(TerraformAddress, server.URL)
 	ctx := context.WithValue(context.Background(), contextKey(TerraformAddress), "://bad-address")
 
 	lister, err := organizationListerForRequest(ctx, "user-token", logger)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, lister)
+	assert.EqualValues(t, 1, pings.Load(), "the client should be built against TFE_ADDRESS")
 }
 
 // TestGetTokenFromAuthHeader tests the helper function that extracts token from Authorization Bearer header

@@ -94,20 +94,12 @@ func TestHumanReadableTokenPermissions(t *testing.T) {
 	})
 }
 
-// ctxWithTfeValues builds a context carrying the token/address the way
-// TerraformContextMiddleware does, using this package's own contextKey type -
-// the same type both the mark3labs and official-SDK transports read through.
-func ctxWithTfeValues(token string) context.Context {
-	ctx := context.WithValue(context.Background(), contextKey(TerraformAddress), "https://app.terraform.io")
-	ctx = context.WithValue(ctx, contextKey(TerraformToken), token)
-	return ctx
-}
-
 func TestGetTfeClientForSession(t *testing.T) {
 	logger := log.New()
 	logger.SetOutput(io.Discard)
 
 	t.Run("different sessions with different tokens get independently cached clients", func(t *testing.T) {
+		server, _ := fakeTerraform(t)
 		sessionA := "session-a"
 		sessionB := "session-b"
 		t.Cleanup(func() {
@@ -115,11 +107,11 @@ func TestGetTfeClientForSession(t *testing.T) {
 			DeleteTfeClient(sessionB)
 		})
 
-		clientA, err := GetTfeClientForSession(ctxWithTfeValues("token-a"), sessionA, logger)
+		clientA, err := GetTfeClientForSession(ctxWithAddress(server.URL, "token-a"), sessionA, logger)
 		require.NoError(t, err)
 		require.NotNil(t, clientA)
 
-		clientB, err := GetTfeClientForSession(ctxWithTfeValues("token-b"), sessionB, logger)
+		clientB, err := GetTfeClientForSession(ctxWithAddress(server.URL, "token-b"), sessionB, logger)
 		require.NoError(t, err)
 		require.NotNil(t, clientB)
 
@@ -135,20 +127,21 @@ func TestGetTfeClientForSession(t *testing.T) {
 		assert.Same(t, clientB, v.(cachedTfeClient).client)
 
 		// A second call for session A with the same token must return the cached client, not rebuild it.
-		clientAAgain, err := GetTfeClientForSession(ctxWithTfeValues("token-a"), sessionA, logger)
+		clientAAgain, err := GetTfeClientForSession(ctxWithAddress(server.URL, "token-a"), sessionA, logger)
 		require.NoError(t, err)
 		assert.Same(t, clientA, clientAAgain)
 	})
 
 	t.Run("token change on the same session invalidates the cached client", func(t *testing.T) {
+		server, _ := fakeTerraform(t)
 		sessionID := "session-rotate"
 		t.Cleanup(func() { DeleteTfeClient(sessionID) })
 
-		original, err := GetTfeClientForSession(ctxWithTfeValues("token-v1"), sessionID, logger)
+		original, err := GetTfeClientForSession(ctxWithAddress(server.URL, "token-v1"), sessionID, logger)
 		require.NoError(t, err)
 		require.NotNil(t, original)
 
-		rotated, err := GetTfeClientForSession(ctxWithTfeValues("token-v2"), sessionID, logger)
+		rotated, err := GetTfeClientForSession(ctxWithAddress(server.URL, "token-v2"), sessionID, logger)
 		require.NoError(t, err)
 		require.NotNil(t, rotated)
 
