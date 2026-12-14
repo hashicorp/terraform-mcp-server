@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/go-tfe"
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
+	"golang.org/x/time/rate"
 )
 
 // TestIsOriginAllowed tests the core function that determines if an origin is allowed
@@ -1601,5 +1602,54 @@ func TestTokenChecksMarkTheTokenVerified(t *testing.T) {
 	t.Run("nothing checks it when both are off", func(t *testing.T) {
 		t.Setenv(RequireTokenEnv, "false")
 		assert.Empty(t, run(t, RequireTerraformTokenMiddleware(logger)))
+	})
+}
+
+// Runs a real request through TerraformContextMiddleware and the token check
+// into the rate limiter. If a ctx key or the middleware order changes, this
+// catches the limiter quietly falling back to the client ip
+func TestClientRateLimitThroughMiddleware(t *testing.T) {
+	logger, _ := securityTestLogger()
+
+	newChain := func() http.Handler {
+		limiter := NewRateLimitMiddleware(RateLimitConfig{
+			GlobalLimit: rate.Inf, GlobalBurst: 1,
+			PerSessionLimit: rate.Every(time.Hour), PerSessionBurst: 1,
+		}, logger)
+		limited := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := limiter.Allow(r.Context(), "", "list_runs"); err != nil {
+				http.Error(w, err.Error(), http.StatusTooManyRequests)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		})
+		return TerraformContextMiddleware(logger)(RequireTerraformTokenMiddleware(logger)(limited))
+	}
+	call := func(handler http.Handler, token string) int {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		req.RemoteAddr = "203.0.113.9:1234"
+		req.Header.Set("Authorization", "Bearer "+token)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr.Code
+	}
+
+	t.Run("checked tokens from one ip get their own limits", func(t *testing.T) {
+		t.Setenv(RequireTokenEnv, "true")
+		useFakeOrganizationLister(t, &fakeOrganizationLister{})
+		handler := newChain()
+
+		assert.Equal(t, http.StatusOK, call(handler, "token-a"))
+		assert.Equal(t, http.StatusOK, call(handler, "token-b"))
+		assert.Equal(t, http.StatusTooManyRequests, call(handler, "token-a"))
+		assert.Equal(t, http.StatusTooManyRequests, call(handler, "token-b"))
+	})
+
+	t.Run("unchecked tokens from one ip share the ip's limit", func(t *testing.T) {
+		t.Setenv(RequireTokenEnv, "false")
+		handler := newChain()
+
+		assert.Equal(t, http.StatusOK, call(handler, "token-a"))
+		assert.Equal(t, http.StatusTooManyRequests, call(handler, "token-b"))
 	})
 }

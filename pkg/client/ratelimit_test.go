@@ -278,18 +278,71 @@ func TestClientLimitersAreCapped(t *testing.T) {
 		GlobalLimit: rate.Inf, GlobalBurst: 1,
 		PerSessionLimit: rate.Every(time.Hour), PerSessionBurst: 1,
 	}, logger)
+	now := time.Now()
+	limiter.now = func() time.Time { return now }
+
+	for i := range maxClientLimiters {
+		now = now.Add(time.Millisecond)
+		require.NoError(t, limiter.Allow(withToken(fmt.Sprintf("token-%d", i)), "", "list_runs"))
+	}
+
+	// a new client still gets its own limit when the map is full. the one
+	// that's gone the longest without a call makes room for it
+	now = now.Add(time.Millisecond)
+	newClient := withToken("one-too-many")
+	require.NoError(t, limiter.Allow(newClient, "", "list_runs"))
+	require.EqualError(t, limiter.Allow(newClient, "", "list_runs"), "rate limit exceeded: too many requests from this client")
+	assert.Len(t, limiter.clientLimiters, maxClientLimiters)
+	assert.NotContains(t, limiter.clientLimiters, clientKey(withToken("token-0")))
+
+	// clients that still have a limiter are still limited
+	require.Error(t, limiter.Allow(withToken("token-1"), "", "list_runs"))
+}
+
+func TestFullClientMapDropsIdleLimitersRightAway(t *testing.T) {
+	logger, _ := securityTestLogger()
+	limiter := NewRateLimitMiddleware(RateLimitConfig{
+		GlobalLimit: rate.Inf, GlobalBurst: 1,
+		PerSessionLimit: rate.Every(time.Hour), PerSessionBurst: 1,
+	}, logger)
+	now := time.Now()
+	limiter.now = func() time.Time { return now }
 
 	for i := range maxClientLimiters {
 		require.NoError(t, limiter.Allow(withToken(fmt.Sprintf("token-%d", i)), "", "list_runs"))
 	}
 
-	// a flood of made up tokens can't grow the map past the cap, those calls
-	// just fall back to the global limit
-	require.NoError(t, limiter.Allow(withToken("one-too-many"), "", "list_runs"))
-	assert.Len(t, limiter.clientLimiters, maxClientLimiters)
+	// they've all gone idle, but the regular cleanup isn't due yet since it
+	// just ran. a new client shouldn't have to wait for it
+	limiter.lastSweep = now.Add(limiter.clientIdleTTL)
+	now = now.Add(limiter.clientIdleTTL)
+	newClient := withToken("new-client")
+	require.NoError(t, limiter.Allow(newClient, "", "list_runs"))
+	require.Error(t, limiter.Allow(newClient, "", "list_runs"))
+	assert.Len(t, limiter.clientLimiters, 1)
+}
 
-	// clients that already have a limiter are still limited
-	require.Error(t, limiter.Allow(withToken("token-0"), "", "list_runs"))
+func TestIPKey(t *testing.T) {
+	assert.Equal(t, "203.0.113.9", ipKey("203.0.113.9"))
+	assert.Equal(t, "2001:db8:1:2::/64", ipKey("2001:db8:1:2:aaaa:bbbb:cccc:dddd"))
+	assert.Equal(t, ipKey("2001:db8:1:2::1"), ipKey("2001:db8:1:2:ffff::9"), "same /64 shares a key")
+	assert.NotEqual(t, ipKey("2001:db8:1:2::1"), ipKey("2001:db8:1:3::1"))
+	assert.Equal(t, "203.0.113.9", ipKey("::ffff:203.0.113.9"), "ipv4 mapped addresses stay ipv4")
+	assert.Equal(t, "not-an-ip", ipKey("not-an-ip"))
+}
+
+// A client with a whole IPv6 /64 can't get a fresh limit by switching
+// addresses
+func TestIPv6ClientsShareTheirSlash64(t *testing.T) {
+	logger, _ := securityTestLogger()
+	limiter := NewRateLimitMiddleware(RateLimitConfig{
+		GlobalLimit: rate.Inf, GlobalBurst: 1,
+		PerSessionLimit: rate.Every(time.Hour), PerSessionBurst: 1,
+	}, logger)
+
+	require.NoError(t, limiter.Allow(withUncheckedToken("", "2001:db8:1:2::1"), "", "list_runs"))
+	require.Error(t, limiter.Allow(withUncheckedToken("", "2001:db8:1:2::2"), "", "list_runs"))
+	require.NoError(t, limiter.Allow(withUncheckedToken("", "2001:db8:1:3::1"), "", "list_runs"))
 }
 
 // Without MCP_REQUIRE_TOKEN or the org allowlist nothing checks the token, so

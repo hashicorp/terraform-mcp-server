@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -94,7 +95,9 @@ type RateLimitMiddleware struct {
 
 	// clientLimiters are the per-client limits for stateless requests, since
 	// there's no session to key on. We never find out when a stateless client
-	// is done, so idle ones get dropped instead.
+	// is done, so idle ones get dropped instead. They have their own lock so
+	// stateless calls don't wait on the session limiters
+	clientMu       sync.Mutex
 	clientLimiters map[string]*clientLimiter
 	clientIdleTTL  time.Duration
 	lastSweep      time.Time
@@ -148,39 +151,76 @@ func clientKey(ctx context.Context) string {
 		return "token:" + hex.EncodeToString(sum[:])
 	}
 	if ip, _ := ctx.Value(securityClientIPKey).(string); ip != "" {
-		return "ip:" + ip
+		return "ip:" + ipKey(ip)
 	}
 	return ""
+}
+
+// ipKey is the part of the client IP we limit on. IPv4 is the whole address.
+// IPv6 is its /64, since one client usually gets a whole /64 and could use a
+// new address on every call to get a fresh limit
+func ipKey(ip string) string {
+	parsed := net.ParseIP(ip)
+	if parsed == nil {
+		return ip
+	}
+	if v4 := parsed.To4(); v4 != nil {
+		return v4.String()
+	}
+	return parsed.Mask(net.CIDRMask(64, 128)).String() + "/64"
 }
 
 // allowClient checks key's per-client limit and drops idle limiters while
 // it's at it.
 func (m *RateLimitMiddleware) allowClient(key string) bool {
 	now := m.now()
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.clientMu.Lock()
+	defer m.clientMu.Unlock()
 
 	if now.Sub(m.lastSweep) >= m.clientIdleTTL {
-		for k, c := range m.clientLimiters {
-			if now.Sub(c.lastSeen) >= m.clientIdleTTL {
-				delete(m.clientLimiters, k)
-			}
-		}
-		m.lastSweep = now
+		m.dropIdleClients(now)
 	}
 
 	c, ok := m.clientLimiters[key]
 	if !ok {
-		// Keys are checked tokens or IPs, but cap how many limiters we keep
-		// anyway. Once it's full, new clients only get the global limit.
+		// cap how many limiters we keep. when it's full, drop the idle ones
+		// right away, and if that doesn't free anything, drop the one that's
+		// gone the longest without a call. a new client always gets a limit
 		if len(m.clientLimiters) >= maxClientLimiters {
-			return true
+			m.dropIdleClients(now)
+		}
+		if len(m.clientLimiters) >= maxClientLimiters {
+			m.dropLeastRecentClient()
 		}
 		c = &clientLimiter{limiter: rate.NewLimiter(m.config.PerSessionLimit, m.config.PerSessionBurst)}
 		m.clientLimiters[key] = c
 	}
 	c.lastSeen = now
 	return c.limiter.AllowN(now, 1)
+}
+
+// dropIdleClients drops limiters that haven't been used for clientIdleTTL.
+// Callers hold clientMu
+func (m *RateLimitMiddleware) dropIdleClients(now time.Time) {
+	for k, c := range m.clientLimiters {
+		if now.Sub(c.lastSeen) >= m.clientIdleTTL {
+			delete(m.clientLimiters, k)
+		}
+	}
+	m.lastSweep = now
+}
+
+// dropLeastRecentClient drops the limiter that's gone the longest without a
+// call. Callers hold clientMu
+func (m *RateLimitMiddleware) dropLeastRecentClient() {
+	var oldestKey string
+	var oldest time.Time
+	for k, c := range m.clientLimiters {
+		if oldestKey == "" || c.lastSeen.Before(oldest) {
+			oldestKey, oldest = k, c.lastSeen
+		}
+	}
+	delete(m.clientLimiters, oldestKey)
 }
 
 // getSessionLimiter gets or creates a rate limiter for a session

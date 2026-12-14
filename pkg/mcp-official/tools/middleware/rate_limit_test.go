@@ -6,6 +6,8 @@ package middleware
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -86,4 +88,50 @@ func TestRateLimitMiddleware_IgnoresNonToolCalls(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.True(t, nextCalled, "non-tools/call methods should always pass through")
+}
+
+// requestContext is the ctx TerraformContextMiddleware builds for a request
+// from remoteAddr with no token, the same one the go-sdk handler gets
+func requestContext(t *testing.T, remoteAddr string) context.Context {
+	t.Helper()
+	t.Setenv(tfeclient.TerraformToken, "")
+	var ctx context.Context
+	handler := tfeclient.TerraformContextMiddleware(log.New())(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		ctx = r.Context()
+	}))
+	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	req.RemoteAddr = remoteAddr
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+	require.NotNil(t, ctx)
+	return ctx
+}
+
+// With no session (stateless mode) each client gets its own limit
+func TestRateLimitMiddleware_PerClientWithoutSession(t *testing.T) {
+	logger := log.New()
+	logger.SetLevel(log.ErrorLevel)
+	rl := tfeclient.NewRateLimitMiddleware(tfeclient.RateLimitConfig{
+		GlobalLimit: rate.Inf, GlobalBurst: 1,
+		PerSessionLimit: rate.Every(time.Hour), PerSessionBurst: 1,
+	}, logger)
+
+	calls := 0
+	handler := RateLimit(rl)(func(context.Context, string, mcp.Request) (mcp.Result, error) {
+		calls++
+		return &mcp.CallToolResult{}, nil
+	})
+	request := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: "list_runs", Arguments: json.RawMessage(`{}`)}}
+	call := func(ctx context.Context) bool {
+		result, err := handler(ctx, "tools/call", request)
+		require.NoError(t, err)
+		return result.(*mcp.CallToolResult).IsError
+	}
+
+	clientA := requestContext(t, "203.0.113.9:1234")
+	clientB := requestContext(t, "198.51.100.7:1234")
+
+	assert.False(t, call(clientA))
+	assert.True(t, call(clientA), "client a is over its own limit")
+	assert.False(t, call(clientB), "client b has its own limit")
+	assert.Equal(t, 2, calls)
 }
