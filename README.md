@@ -127,13 +127,13 @@ automation and interaction capabilities for Infrastructure as Code (IaC) develop
 | `MCP_TLS_CERT_FILE` | Path to TLS cert file, required for non-localhost deployment (e.g. `/path/to/cert.pem`) | `""` (empty) |
 | `MCP_TLS_KEY_FILE` |  Path to TLS key file, required for non-localhost deployment (e.g. `/path/to/key.pem`)| `""` (empty) |
 | `MCP_RATE_LIMIT_GLOBAL` | Global rate limit (format: `rps:burst`) | `10:20` |
-| `MCP_RATE_LIMIT_SESSION` | Per-session rate limit (format: `rps:burst`) | `5:10` |
+| `MCP_RATE_LIMIT_SESSION` | Per-session rate limit (format: `rps:burst`). In stateless mode it applies per client instead, keyed on the token when `MCP_REQUIRE_TOKEN` or `MCP_ORGANIZATION_ALLOWLIST` checked it, otherwise the client IP (the /64 for IPv6). Behind a load balancer, set `MCP_REMOTE_IP_METHOD` so clients don't all share the load balancer's IP | `5:10` |
 | `MCP_TOOL_CALL_TIMEOUT` | How long a single tool call can run before it's canceled, as a Go duration like `90s` or `2m`. `0` turns it off. | `2m` |
 | `MCP_TFE_BREAKER_THRESHOLD` | How many `502`s, `503`s, `504`s or network errors in a row from HCP Terraform / TFE open the circuit breaker. While it's open, calls fail right away instead of waiting on the API, and the token check returns a `503` with `Retry-After`. A read that keeps getting `503`s opens it right away. `0` turns it off | `5` |
 | `MCP_TFE_BREAKER_COOLDOWN` | How long the circuit breaker stays open before it lets one call through to check if the API is back, as a Go duration like `30s`. A longer `Retry-After` from the API wins | `30s` |
 | `MCP_ORGANIZATION_ALLOWLIST` | CSV list of HCP Terraform organization names allowed to access the HTTP server | `""` (empty) |
 | `MCP_FORWARD_CLIENT_IP` | Forward the client IP to HCP Terraform / TFE via `X-Forwarded-For`. Set to `true` to enable | `false` |
-| `MCP_REMOTE_IP_METHOD` | How the client IP is sourced for security event logs and, when forwarding is enabled, for `X-Forwarded-For`: `RemoteAddr` (direct connection only), `X-Real-IP`, or `X-Forwarded-For` | `RemoteAddr` |
+| `MCP_REMOTE_IP_METHOD` | How the client IP is sourced for security event logs, the per-client rate limit in stateless mode and, when forwarding is enabled, for `X-Forwarded-For`: `RemoteAddr` (direct connection only), `X-Real-IP`, or `X-Forwarded-For` | `RemoteAddr` |
 | `MCP_XFF_TRUSTED_HOPS` | Number of trusted proxy hops counted from the right of the `X-Forwarded-For` chain. Only used when `MCP_REMOTE_IP_METHOD=X-Forwarded-For` | `0` |
 | `MCP_PPROF_ADDR` | Address to serve Go pprof profiling endpoints on, like `127.0.0.1:6060`. Off when unset. See [Profiling](#profiling) | `""` (empty) |
 | `ENABLE_TF_OPERATIONS` | Enable tools that require explicit approval | `false` |

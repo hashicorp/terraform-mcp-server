@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/go-tfe"
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
+	"golang.org/x/time/rate"
 )
 
 // TestIsOriginAllowed tests the core function that determines if an origin is allowed
@@ -1563,4 +1564,92 @@ func TestTokenValidationWhileBreakerIsOpen(t *testing.T) {
 			assert.Contains(t, rr.Body.String(), "unavailable")
 		})
 	}
+}
+
+// The rate limiter only trusts a token one of these middlewares checked
+func TestTokenChecksMarkTheTokenVerified(t *testing.T) {
+	logger := log.New()
+	logger.SetLevel(log.ErrorLevel)
+
+	run := func(t *testing.T, handler func(http.Handler) http.Handler) string {
+		t.Helper()
+		var got string
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = verifiedToken(r.Context())
+			w.WriteHeader(http.StatusOK)
+		})
+		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		req.Header.Set("Authorization", "Bearer checked-token")
+		rr := httptest.NewRecorder()
+		TerraformContextMiddleware(logger)(handler(next)).ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusOK, rr.Code)
+		return got
+	}
+
+	t.Run("require token", func(t *testing.T) {
+		t.Setenv(RequireTokenEnv, "true")
+		useFakeOrganizationLister(t, &fakeOrganizationLister{})
+		assert.Equal(t, "checked-token", run(t, RequireTerraformTokenMiddleware(logger)))
+	})
+
+	t.Run("organization allowlist", func(t *testing.T) {
+		useFakeOrganizationLister(t, &fakeOrganizationLister{pages: []*tfe.OrganizationList{{
+			Items: []*tfe.Organization{{Name: "alpha"}},
+		}}})
+		assert.Equal(t, "checked-token", run(t, OrganizationAllowlistMiddleware([]string{"alpha"}, logger)))
+	})
+
+	t.Run("nothing checks it when both are off", func(t *testing.T) {
+		t.Setenv(RequireTokenEnv, "false")
+		assert.Empty(t, run(t, RequireTerraformTokenMiddleware(logger)))
+	})
+}
+
+// Runs a real request through TerraformContextMiddleware and the token check
+// into the rate limiter. If a ctx key or the middleware order changes, this
+// catches the limiter quietly falling back to the client ip
+func TestClientRateLimitThroughMiddleware(t *testing.T) {
+	logger, _ := securityTestLogger()
+
+	newChain := func() http.Handler {
+		limiter := NewRateLimitMiddleware(RateLimitConfig{
+			GlobalLimit: rate.Inf, GlobalBurst: 1,
+			PerSessionLimit: rate.Every(time.Hour), PerSessionBurst: 1,
+		}, logger)
+		limited := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := limiter.Allow(r.Context(), "", "list_runs"); err != nil {
+				http.Error(w, err.Error(), http.StatusTooManyRequests)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		})
+		return TerraformContextMiddleware(logger)(RequireTerraformTokenMiddleware(logger)(limited))
+	}
+	call := func(handler http.Handler, token string) int {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		req.RemoteAddr = "203.0.113.9:1234"
+		req.Header.Set("Authorization", "Bearer "+token)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr.Code
+	}
+
+	t.Run("checked tokens from one ip get their own limits", func(t *testing.T) {
+		t.Setenv(RequireTokenEnv, "true")
+		useFakeOrganizationLister(t, &fakeOrganizationLister{})
+		handler := newChain()
+
+		assert.Equal(t, http.StatusOK, call(handler, "token-a"))
+		assert.Equal(t, http.StatusOK, call(handler, "token-b"))
+		assert.Equal(t, http.StatusTooManyRequests, call(handler, "token-a"))
+		assert.Equal(t, http.StatusTooManyRequests, call(handler, "token-b"))
+	})
+
+	t.Run("unchecked tokens from one ip share the ip's limit", func(t *testing.T) {
+		t.Setenv(RequireTokenEnv, "false")
+		handler := newChain()
+
+		assert.Equal(t, http.StatusOK, call(handler, "token-a"))
+		assert.Equal(t, http.StatusTooManyRequests, call(handler, "token-b"))
+	})
 }
