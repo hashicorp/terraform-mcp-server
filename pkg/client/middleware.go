@@ -248,7 +248,7 @@ func OrganizationAllowlistMiddleware(allowlist []string, logger *log.Logger) fun
 				return
 			}
 
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(withVerifiedToken(r.Context(), token)))
 		})
 	}
 }
@@ -311,9 +311,24 @@ func RequireTerraformTokenMiddleware(logger *log.Logger) func(http.Handler) http
 				return
 			}
 
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(withVerifiedToken(r.Context(), token)))
 		})
 	}
+}
+
+// verifiedTokenKey holds the token that RequireTerraformTokenMiddleware or the
+// organization allowlist checked against HCP Terraform. Anything else in the
+// request is whatever the client sent, so only this one can be trusted to say
+// who the client is
+type verifiedTokenKey struct{}
+
+func withVerifiedToken(ctx context.Context, token string) context.Context {
+	return context.WithValue(ctx, verifiedTokenKey{}, token)
+}
+
+func verifiedToken(ctx context.Context) string {
+	token, _ := ctx.Value(verifiedTokenKey{}).(string)
+	return token
 }
 
 // writeBreakerOpen returns a 503 with Retry-After when the TFE breaker is open,

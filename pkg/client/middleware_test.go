@@ -1564,3 +1564,42 @@ func TestTokenValidationWhileBreakerIsOpen(t *testing.T) {
 		})
 	}
 }
+
+// The rate limiter only trusts a token one of these middlewares checked
+func TestTokenChecksMarkTheTokenVerified(t *testing.T) {
+	logger := log.New()
+	logger.SetLevel(log.ErrorLevel)
+
+	run := func(t *testing.T, handler func(http.Handler) http.Handler) string {
+		t.Helper()
+		var got string
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = verifiedToken(r.Context())
+			w.WriteHeader(http.StatusOK)
+		})
+		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		req.Header.Set("Authorization", "Bearer checked-token")
+		rr := httptest.NewRecorder()
+		TerraformContextMiddleware(logger)(handler(next)).ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusOK, rr.Code)
+		return got
+	}
+
+	t.Run("require token", func(t *testing.T) {
+		t.Setenv(RequireTokenEnv, "true")
+		useFakeOrganizationLister(t, &fakeOrganizationLister{})
+		assert.Equal(t, "checked-token", run(t, RequireTerraformTokenMiddleware(logger)))
+	})
+
+	t.Run("organization allowlist", func(t *testing.T) {
+		useFakeOrganizationLister(t, &fakeOrganizationLister{pages: []*tfe.OrganizationList{{
+			Items: []*tfe.Organization{{Name: "alpha"}},
+		}}})
+		assert.Equal(t, "checked-token", run(t, OrganizationAllowlistMiddleware([]string{"alpha"}, logger)))
+	})
+
+	t.Run("nothing checks it when both are off", func(t *testing.T) {
+		t.Setenv(RequireTokenEnv, "false")
+		assert.Empty(t, run(t, RequireTerraformTokenMiddleware(logger)))
+	})
+}

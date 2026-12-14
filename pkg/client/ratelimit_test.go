@@ -134,8 +134,17 @@ func TestLoadRateLimitConfigFromEnvWithCustomValues(t *testing.T) {
 	}
 }
 
+// withToken is a request whose token MCP_REQUIRE_TOKEN or the org allowlist
+// already checked
 func withToken(token string) context.Context {
-	return context.WithValue(context.Background(), contextKey(TerraformToken), token)
+	ctx := context.WithValue(context.Background(), contextKey(TerraformToken), token)
+	return withVerifiedToken(ctx, strings.TrimSpace(token))
+}
+
+// withUncheckedToken is a request with a token nothing has checked, from ip
+func withUncheckedToken(token, ip string) context.Context {
+	ctx := context.WithValue(context.Background(), contextKey(TerraformToken), token)
+	return context.WithValue(ctx, securityClientIPKey, ip)
 }
 
 // Stateless requests have no session, so each token gets its own bucket, and a
@@ -176,6 +185,15 @@ func TestClientKey(t *testing.T) {
 
 	t.Run("falls back to the client ip", func(t *testing.T) {
 		ctx := context.WithValue(context.Background(), securityClientIPKey, "203.0.113.9")
+		assert.Equal(t, "ip:203.0.113.9", clientKey(ctx))
+	})
+
+	t.Run("uses the ip when the token wasn't checked", func(t *testing.T) {
+		assert.Equal(t, "ip:203.0.113.9", clientKey(withUncheckedToken("made-up-token", "203.0.113.9")))
+	})
+
+	t.Run("uses the ip when the checked token isn't the one in use", func(t *testing.T) {
+		ctx := withVerifiedToken(withUncheckedToken("other-token", "203.0.113.9"), "checked-token")
 		assert.Equal(t, "ip:203.0.113.9", clientKey(ctx))
 	})
 
@@ -272,4 +290,23 @@ func TestClientLimitersAreCapped(t *testing.T) {
 
 	// clients that already have a limiter are still limited
 	require.Error(t, limiter.Allow(withToken("token-0"), "", "list_runs"))
+}
+
+// Without MCP_REQUIRE_TOKEN or the org allowlist nothing checks the token, so
+// sending a new one on every call can't get around the per-client limit
+func TestUncheckedTokensShareTheClientIPLimit(t *testing.T) {
+	logger, _ := securityTestLogger()
+	limiter := NewRateLimitMiddleware(RateLimitConfig{
+		GlobalLimit: rate.Inf, GlobalBurst: 1,
+		PerSessionLimit: rate.Every(time.Hour), PerSessionBurst: 2,
+	}, logger)
+
+	require.NoError(t, limiter.Allow(withUncheckedToken("token-1", "203.0.113.9"), "", "list_runs"))
+	require.NoError(t, limiter.Allow(withUncheckedToken("token-2", "203.0.113.9"), "", "list_runs"))
+	require.EqualError(t, limiter.Allow(withUncheckedToken("token-3", "203.0.113.9"), "", "list_runs"),
+		"rate limit exceeded: too many requests from this client")
+
+	// another ip has its own limit, and there's still only one limiter per ip
+	require.NoError(t, limiter.Allow(withUncheckedToken("token-4", "198.51.100.7"), "", "list_runs"))
+	assert.Len(t, limiter.clientLimiters, 2)
 }

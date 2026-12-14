@@ -136,11 +136,15 @@ func idleTTL(limit rate.Limit, burst int) time.Duration {
 }
 
 // clientKey picks what to rate limit a stateless request on: a hash of the
-// token (so we never keep the token itself), or the client IP if there's no
-// token. Returns "" when there's nothing to go on.
+// token (so we never keep the token itself) when MCP_REQUIRE_TOKEN or the
+// organization allowlist checked it, otherwise the client IP. An unchecked
+// token can be anything, so a client could send a new one on every call to get
+// a fresh limit, and the server's own TFE_TOKEN is the same for everyone.
+// Returns "" when there's nothing to go on.
 func clientKey(ctx context.Context) string {
-	if token, _ := ctx.Value(contextKey(TerraformToken)).(string); strings.TrimSpace(token) != "" {
-		sum := sha256.Sum256([]byte(strings.TrimSpace(token)))
+	token, _ := ctx.Value(contextKey(TerraformToken)).(string)
+	if token = strings.TrimSpace(token); token != "" && token == verifiedToken(ctx) {
+		sum := sha256.Sum256([]byte(token))
 		return "token:" + hex.EncodeToString(sum[:])
 	}
 	if ip, _ := ctx.Value(securityClientIPKey).(string); ip != "" {
@@ -167,8 +171,8 @@ func (m *RateLimitMiddleware) allowClient(key string) bool {
 
 	c, ok := m.clientLimiters[key]
 	if !ok {
-		// Fake tokens are free to make, so cap how many limiters we keep. Once
-		// it's full, new clients only get the global limit.
+		// Keys are checked tokens or IPs, but cap how many limiters we keep
+		// anyway. Once it's full, new clients only get the global limit.
 		if len(m.clientLimiters) >= maxClientLimiters {
 			return true
 		}
