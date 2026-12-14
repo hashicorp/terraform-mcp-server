@@ -77,7 +77,9 @@ func getSentinelMock(ctx context.Context, request *mcp.CallToolRequest, input Ge
 	)
 
 	// Poll until the export is finished
-	maxAttempts := 30
+	// 20 polls is about 40s, so we give up with our own error before the
+	// 50s tool call timeout
+	maxAttempts := 20
 	pollInterval := 2 * time.Second
 
 	for i := 0; i < maxAttempts; i++ {

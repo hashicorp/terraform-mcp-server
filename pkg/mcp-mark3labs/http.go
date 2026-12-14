@@ -323,7 +323,7 @@ func streamableHTTPServerInit(ctx context.Context, hcServer *server.MCPServer, l
 		Handler:           handler,
 		ReadTimeout:       30 * time.Second,
 		ReadHeaderTimeout: 30 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      mcpofficial.HTTPWriteTimeout(),
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    maxHeaderBytes,
 	}
