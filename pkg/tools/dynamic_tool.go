@@ -105,7 +105,7 @@ func (r *DynamicToolRegistry) registerTFETools() {
 
 	tfOpsEnabled := isTerraformOperationsEnabled()
 
-	for _, td := range r.filter.EnabledTools(func(td toolsets.ToolDef) bool { return td.RequiresTFE }) {
+	for _, td := range r.filter.EnabledTools(func(td toolsets.ToolDef) bool { return td.RequiresTFE && !td.OfficialOnly }) {
 		if td.RequiresTFOps && !tfOpsEnabled {
 			continue
 		}

@@ -18,7 +18,7 @@ func RegisterTools(hcServer *server.MCPServer, logger *log.Logger, filter toolse
 	// Registry toolset). TFE-gated tools are handled by
 	// registerDynamicTools/registerTFETools instead, since they can only be
 	// registered once a session actually has a valid TFE client.
-	for _, td := range filter.EnabledTools(func(td toolsets.ToolDef) bool { return !td.RequiresTFE }) {
+	for _, td := range filter.EnabledTools(func(td toolsets.ToolDef) bool { return !td.RequiresTFE && !td.OfficialOnly }) {
 		factory, ok := toolFactories[td.Name]
 		if !ok {
 			logger.Warnf("no tool factory registered for %q; skipping", td.Name)
