@@ -15,32 +15,39 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+const maxPolicySetRelationshipItems = 100
+
 // TFEPolicySetDetails contains the configuration and supported scope of a TFC/TFE policy set.
 type TFEPolicySetDetails struct {
-	ID                       string                    `json:"id"`
-	Name                     string                    `json:"name"`
-	Description              string                    `json:"description,omitempty"`
-	Kind                     string                    `json:"kind"`
-	Global                   bool                      `json:"global"`
-	Overridable              *bool                     `json:"overridable,omitempty"`
-	AgentEnabled             bool                      `json:"agent_enabled"`
-	PolicyToolVersion        string                    `json:"policy_tool_version,omitempty"`
-	PoliciesPath             string                    `json:"policies_path,omitempty"`
-	PolicyCount              int                       `json:"policy_count"`
-	WorkspaceCount           int                       `json:"workspace_count"`
-	ProjectCount             int                       `json:"project_count"`
-	CreatedAt                string                    `json:"created_at,omitempty"`
-	UpdatedAt                string                    `json:"updated_at,omitempty"`
-	OrganizationName         string                    `json:"organization_name,omitempty"`
-	PolicyUpdatePatterns     []string                  `json:"policy_update_patterns"`
-	Policies                 []TFEPolicySummary        `json:"policies"`
-	Workspaces               []TFEPolicySetTarget      `json:"workspaces"`
-	Projects                 []TFEPolicySetTarget      `json:"projects"`
-	WorkspaceExclusions      []TFEPolicySetTarget      `json:"workspace_exclusions"`
-	ProjectExclusions        []TFEPolicySetTarget      `json:"project_exclusions"`
-	TagSelectors             []TFEPolicySetTagSelector `json:"tag_selectors"`
-	TagSelectorMatchingLogic string                    `json:"tag_selector_matching_logic,omitempty"`
-	VCSRepo                  *TFEPolicySetVCSRepo      `json:"vcs_repo,omitempty"`
+	ID                           string                    `json:"id"`
+	Name                         string                    `json:"name"`
+	Description                  string                    `json:"description,omitempty"`
+	Kind                         string                    `json:"kind"`
+	Global                       bool                      `json:"global"`
+	Overridable                  *bool                     `json:"overridable,omitempty"`
+	AgentEnabled                 bool                      `json:"agent_enabled"`
+	PolicyToolVersion            string                    `json:"policy_tool_version,omitempty"`
+	PoliciesPath                 string                    `json:"policies_path,omitempty"`
+	PolicyCount                  int                       `json:"policy_count"`
+	WorkspaceCount               int                       `json:"workspace_count"`
+	ProjectCount                 int                       `json:"project_count"`
+	CreatedAt                    string                    `json:"created_at,omitempty"`
+	UpdatedAt                    string                    `json:"updated_at,omitempty"`
+	OrganizationName             string                    `json:"organization_name,omitempty"`
+	PolicyUpdatePatterns         []string                  `json:"policy_update_patterns"`
+	Policies                     []TFEPolicySummary        `json:"policies"`
+	PoliciesTruncated            bool                      `json:"policies_truncated"`
+	Workspaces                   []TFEPolicySetTarget      `json:"workspaces"`
+	WorkspacesTruncated          bool                      `json:"workspaces_truncated"`
+	Projects                     []TFEPolicySetTarget      `json:"projects"`
+	ProjectsTruncated            bool                      `json:"projects_truncated"`
+	WorkspaceExclusions          []TFEPolicySetTarget      `json:"workspace_exclusions"`
+	WorkspaceExclusionsTruncated bool                      `json:"workspace_exclusions_truncated"`
+	ProjectExclusions            []TFEPolicySetTarget      `json:"project_exclusions"`
+	ProjectExclusionsTruncated   bool                      `json:"project_exclusions_truncated"`
+	TagSelectors                 []TFEPolicySetTagSelector `json:"tag_selectors"`
+	TagSelectorMatchingLogic     string                    `json:"tag_selector_matching_logic,omitempty"`
+	VCSRepo                      *TFEPolicySetVCSRepo      `json:"vcs_repo,omitempty"`
 }
 
 // TFEPolicySummary identifies a policy associated with a policy set.
@@ -84,7 +91,7 @@ type GetTFEPolicySetDetailsArguments struct {
 func GetTFEPolicySetDetailsTool() *mcp.Tool {
 	return &mcp.Tool{
 		Name:         "get_tfe_policy_set_details",
-		Description:  "Fetch detailed configuration and scope for a Terraform Cloud or Enterprise policy set by its policy_set_id. If the ID is not known, call list_workspace_policy_sets for the relevant workspace first. Individually managed member policies are included when the API exposes policy relationships.",
+		Description:  fmt.Sprintf("Fetch detailed configuration and scope for a Terraform Cloud or Enterprise policy set by its policy_set_id. If the ID is not known, call list_workspace_policy_sets for the relevant workspace first. Relationship lists are limited to %d items, and their matching truncated fields report whether more were omitted. A global set applies to every workspace even though its workspaces list is empty. Individually managed member policies are included when the API exposes policy relationships.", maxPolicySetRelationshipItems),
 		OutputSchema: tfePolicySetDetailsSchema(),
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Get TFC/TFE policy set details",
@@ -137,11 +144,11 @@ func tfePolicySetDetails(policySet *tfe.PolicySet) *TFEPolicySetDetails {
 		WorkspaceCount:       policySet.WorkspaceCount,
 		ProjectCount:         policySet.ProjectCount,
 		PolicyUpdatePatterns: append([]string{}, policySet.PolicyUpdatePatterns...),
-		Policies:             make([]TFEPolicySummary, 0, len(policySet.Policies)),
-		Workspaces:           make([]TFEPolicySetTarget, 0, len(policySet.Workspaces)),
-		Projects:             make([]TFEPolicySetTarget, 0, len(policySet.Projects)),
-		WorkspaceExclusions:  make([]TFEPolicySetTarget, 0, len(policySet.WorkspaceExclusions)),
-		ProjectExclusions:    make([]TFEPolicySetTarget, 0, len(policySet.ProjectExclusions)),
+		Policies:             make([]TFEPolicySummary, 0, min(len(policySet.Policies), maxPolicySetRelationshipItems)),
+		Workspaces:           make([]TFEPolicySetTarget, 0, min(len(policySet.Workspaces), maxPolicySetRelationshipItems)),
+		Projects:             make([]TFEPolicySetTarget, 0, min(len(policySet.Projects), maxPolicySetRelationshipItems)),
+		WorkspaceExclusions:  make([]TFEPolicySetTarget, 0, min(len(policySet.WorkspaceExclusions), maxPolicySetRelationshipItems)),
+		ProjectExclusions:    make([]TFEPolicySetTarget, 0, min(len(policySet.ProjectExclusions), maxPolicySetRelationshipItems)),
 		TagSelectors:         make([]TFEPolicySetTagSelector, 0, len(policySet.TagSelectors)),
 	}
 
@@ -173,6 +180,10 @@ func tfePolicySetDetails(policySet *tfe.PolicySet) *TFEPolicySetDetails {
 		if policy == nil {
 			continue
 		}
+		if len(details.Policies) == maxPolicySetRelationshipItems {
+			details.PoliciesTruncated = true
+			break
+		}
 		details.Policies = append(details.Policies, TFEPolicySummary{
 			ID:               policy.ID,
 			Name:             policy.Name,
@@ -182,24 +193,44 @@ func tfePolicySetDetails(policySet *tfe.PolicySet) *TFEPolicySetDetails {
 		})
 	}
 	for _, workspace := range policySet.Workspaces {
-		if workspace != nil {
-			details.Workspaces = append(details.Workspaces, TFEPolicySetTarget{ID: workspace.ID, Name: workspace.Name})
+		if workspace == nil {
+			continue
 		}
+		if len(details.Workspaces) == maxPolicySetRelationshipItems {
+			details.WorkspacesTruncated = true
+			break
+		}
+		details.Workspaces = append(details.Workspaces, TFEPolicySetTarget{ID: workspace.ID, Name: workspace.Name})
 	}
 	for _, project := range policySet.Projects {
-		if project != nil {
-			details.Projects = append(details.Projects, TFEPolicySetTarget{ID: project.ID, Name: project.Name})
+		if project == nil {
+			continue
 		}
+		if len(details.Projects) == maxPolicySetRelationshipItems {
+			details.ProjectsTruncated = true
+			break
+		}
+		details.Projects = append(details.Projects, TFEPolicySetTarget{ID: project.ID, Name: project.Name})
 	}
 	for _, workspace := range policySet.WorkspaceExclusions {
-		if workspace != nil {
-			details.WorkspaceExclusions = append(details.WorkspaceExclusions, TFEPolicySetTarget{ID: workspace.ID, Name: workspace.Name})
+		if workspace == nil {
+			continue
 		}
+		if len(details.WorkspaceExclusions) == maxPolicySetRelationshipItems {
+			details.WorkspaceExclusionsTruncated = true
+			break
+		}
+		details.WorkspaceExclusions = append(details.WorkspaceExclusions, TFEPolicySetTarget{ID: workspace.ID, Name: workspace.Name})
 	}
 	for _, project := range policySet.ProjectExclusions {
-		if project != nil {
-			details.ProjectExclusions = append(details.ProjectExclusions, TFEPolicySetTarget{ID: project.ID, Name: project.Name})
+		if project == nil {
+			continue
 		}
+		if len(details.ProjectExclusions) == maxPolicySetRelationshipItems {
+			details.ProjectExclusionsTruncated = true
+			break
+		}
+		details.ProjectExclusions = append(details.ProjectExclusions, TFEPolicySetTarget{ID: project.ID, Name: project.Name})
 	}
 	for _, selector := range policySet.TagSelectors {
 		if selector != nil {
@@ -218,42 +249,49 @@ func tfePolicySetDetailsSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{
 		Type: "object",
 		Properties: map[string]*jsonschema.Schema{
-			"id":                          {Type: "string"},
-			"name":                        {Type: "string"},
-			"description":                 {Type: "string"},
-			"kind":                        {Type: "string"},
-			"global":                      {Type: "boolean"},
-			"overridable":                 {Type: "boolean"},
-			"agent_enabled":               {Type: "boolean"},
-			"policy_tool_version":         {Type: "string"},
-			"policies_path":               {Type: "string"},
-			"policy_count":                {Type: "integer"},
-			"workspace_count":             {Type: "integer"},
-			"project_count":               {Type: "integer"},
-			"created_at":                  {Type: "string", Format: "date-time"},
-			"updated_at":                  {Type: "string", Format: "date-time"},
-			"organization_name":           {Type: "string"},
-			"policy_update_patterns":      {Type: "array", Items: &jsonschema.Schema{Type: "string"}},
-			"policies":                    {Type: "array", Items: tfePolicySummarySchema()},
-			"workspaces":                  {Type: "array", Items: tfePolicySetTargetSchema()},
-			"projects":                    {Type: "array", Items: tfePolicySetTargetSchema()},
-			"workspace_exclusions":        {Type: "array", Items: tfePolicySetTargetSchema()},
-			"project_exclusions":          {Type: "array", Items: tfePolicySetTargetSchema()},
-			"tag_selectors":               {Type: "array", Items: tfePolicySetTagSelectorSchema()},
-			"tag_selector_matching_logic": {Type: "string"},
-			"vcs_repo":                    tfePolicySetVCSRepoSchema(),
+			"id":                             {Type: "string"},
+			"name":                           {Type: "string"},
+			"description":                    {Type: "string"},
+			"kind":                           {Type: "string"},
+			"global":                         {Type: "boolean"},
+			"overridable":                    {Type: "boolean"},
+			"agent_enabled":                  {Type: "boolean"},
+			"policy_tool_version":            {Type: "string"},
+			"policies_path":                  {Type: "string"},
+			"policy_count":                   {Type: "integer"},
+			"workspace_count":                {Type: "integer"},
+			"project_count":                  {Type: "integer"},
+			"created_at":                     {Type: "string", Format: "date-time"},
+			"updated_at":                     {Type: "string", Format: "date-time"},
+			"organization_name":              {Type: "string"},
+			"policy_update_patterns":         {Type: "array", Items: &jsonschema.Schema{Type: "string"}},
+			"policies":                       {Type: "array", Items: tfePolicySummarySchema()},
+			"policies_truncated":             {Type: "boolean"},
+			"workspaces":                     {Type: "array", Items: tfePolicySetTargetSchema()},
+			"workspaces_truncated":           {Type: "boolean"},
+			"projects":                       {Type: "array", Items: tfePolicySetTargetSchema()},
+			"projects_truncated":             {Type: "boolean"},
+			"workspace_exclusions":           {Type: "array", Items: tfePolicySetTargetSchema()},
+			"workspace_exclusions_truncated": {Type: "boolean"},
+			"project_exclusions":             {Type: "array", Items: tfePolicySetTargetSchema()},
+			"project_exclusions_truncated":   {Type: "boolean"},
+			"tag_selectors":                  {Type: "array", Items: tfePolicySetTagSelectorSchema()},
+			"tag_selector_matching_logic":    {Type: "string"},
+			"vcs_repo":                       tfePolicySetVCSRepoSchema(),
 		},
 		PropertyOrder: []string{
 			"id", "name", "description", "kind", "global", "overridable", "agent_enabled",
 			"policy_tool_version", "policies_path", "policy_count", "workspace_count", "project_count",
-			"created_at", "updated_at", "organization_name", "policy_update_patterns", "policies",
-			"workspaces", "projects", "workspace_exclusions", "project_exclusions", "tag_selectors",
+			"created_at", "updated_at", "organization_name", "policy_update_patterns", "policies", "policies_truncated",
+			"workspaces", "workspaces_truncated", "projects", "projects_truncated", "workspace_exclusions",
+			"workspace_exclusions_truncated", "project_exclusions", "project_exclusions_truncated", "tag_selectors",
 			"tag_selector_matching_logic", "vcs_repo",
 		},
 		Required: []string{
 			"id", "name", "kind", "global", "agent_enabled", "policy_count", "workspace_count", "project_count",
-			"policy_update_patterns", "policies", "workspaces", "projects", "workspace_exclusions",
-			"project_exclusions", "tag_selectors",
+			"policy_update_patterns", "policies", "policies_truncated", "workspaces", "workspaces_truncated",
+			"projects", "projects_truncated", "workspace_exclusions", "workspace_exclusions_truncated",
+			"project_exclusions", "project_exclusions_truncated", "tag_selectors",
 		},
 		AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}},
 	}

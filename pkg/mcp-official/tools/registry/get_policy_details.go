@@ -29,7 +29,7 @@ type GetPolicyDetailsArguments struct {
 func GetPolicyDetailsTool() *mcp.Tool {
 	return &mcp.Tool{
 		Name:        "get_policy_details",
-		Description: "Fetches up-to-date documentation for a specific policy from the Terraform registry. You must call 'search_policies' first to obtain the exact terraform_policy_id required to use this tool.",
+		Description: "Fetches up-to-date documentation for a public Terraform Registry policy whose ID starts with 'policies/'. You must call 'search_policies' first to obtain the exact terraform_policy_id. For an authenticated Terraform Cloud or Enterprise policy ID that starts with 'pol-', use 'get_tfe_policy_details'.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Fetch detailed Terraform policy documentation using a terraform_policy_id",
 			OpenWorldHint:   jsonschema.Ptr(true),

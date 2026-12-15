@@ -4,6 +4,7 @@
 package tools
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -18,6 +19,8 @@ func TestGetTFEPolicyDetailsTool(t *testing.T) {
 
 	assert.Equal(t, "get_tfe_policy_details", tool.Name)
 	assert.Contains(t, tool.Description, "individually managed")
+	assert.Contains(t, tool.Description, "get_policy_details")
+	assert.Contains(t, tool.Description, "policies/")
 	assert.Nil(t, tool.InputSchema, "get_tfe_policy_details relies on the SDK deriving its input schema")
 	assert.Nil(t, tool.OutputSchema, "get_tfe_policy_details relies on the SDK deriving its scalar output schema")
 
@@ -58,6 +61,12 @@ func TestGetTFEPolicyDetailsFuncRejectsBlankPolicyID(t *testing.T) {
 			require.EqualError(t, err, "policy_id must not be blank")
 		})
 	}
+}
+
+func TestTFEPolicyDetailsCoversPolicyAttributes(t *testing.T) {
+	assertMapsAllAttributes(t, reflect.TypeOf(tfe.Policy{}), reflect.TypeOf(TFEPolicyDetails{}), map[string]string{
+		"Enforce": "deprecated in favor of EnforcementLevel",
+	})
 }
 
 func TestTFEPolicyDetails(t *testing.T) {

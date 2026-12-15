@@ -5,6 +5,7 @@ package tools
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
@@ -20,6 +21,8 @@ func TestGetTFEPolicySetDetailsTool(t *testing.T) {
 	assert.Equal(t, "get_tfe_policy_set_details", tool.Name)
 	assert.Contains(t, tool.Description, "configuration and scope")
 	assert.Contains(t, tool.Description, "list_workspace_policy_sets")
+	assert.Contains(t, tool.Description, "100")
+	assert.Contains(t, tool.Description, "global")
 	assert.Nil(t, tool.InputSchema, "get_tfe_policy_set_details relies on the SDK deriving its input schema")
 
 	require.NotNil(t, tool.Annotations)
@@ -50,6 +53,29 @@ func TestGetTFEPolicySetDetailsOutputSchema(t *testing.T) {
 	require.NotNil(t, schema.AdditionalProperties)
 	assert.NotNil(t, schema.AdditionalProperties.Not)
 
+	schemaChecks := []struct {
+		name     string
+		response reflect.Type
+		schema   *jsonschema.Schema
+	}{
+		{name: "details", response: reflect.TypeOf(TFEPolicySetDetails{}), schema: schema},
+		{name: "policy", response: reflect.TypeOf(TFEPolicySummary{}), schema: tfePolicySummarySchema()},
+		{name: "target", response: reflect.TypeOf(TFEPolicySetTarget{}), schema: tfePolicySetTargetSchema()},
+		{name: "tag selector", response: reflect.TypeOf(TFEPolicySetTagSelector{}), schema: tfePolicySetTagSelectorSchema()},
+		{name: "VCS repo", response: reflect.TypeOf(TFEPolicySetVCSRepo{}), schema: tfePolicySetVCSRepoSchema()},
+	}
+	for _, check := range schemaChecks {
+		t.Run(check.name+" fields", func(t *testing.T) {
+			inferred, err := jsonschema.ForType(check.response, nil)
+			require.NoError(t, err)
+			assert.Equal(t, inferred.PropertyOrder, check.schema.PropertyOrder)
+			assert.Len(t, check.schema.Properties, len(inferred.Properties))
+			for _, name := range inferred.PropertyOrder {
+				assert.Contains(t, check.schema.Properties, name)
+			}
+		})
+	}
+
 	for _, name := range []string{
 		"policy_update_patterns", "policies", "workspaces", "projects",
 		"workspace_exclusions", "project_exclusions", "tag_selectors",
@@ -59,6 +85,15 @@ func TestGetTFEPolicySetDetailsOutputSchema(t *testing.T) {
 		assert.Equal(t, "array", property.Type, name)
 		assert.Empty(t, property.Types, name)
 		require.NotNil(t, property.Items, name)
+	}
+	for _, name := range []string{
+		"policies_truncated", "workspaces_truncated", "projects_truncated",
+		"workspace_exclusions_truncated", "project_exclusions_truncated",
+	} {
+		property := schema.Properties[name]
+		require.NotNil(t, property, "missing %s", name)
+		assert.Equal(t, "boolean", property.Type, name)
+		assert.Contains(t, schema.Required, name)
 	}
 
 	resolved, err := schema.Resolve(nil)
@@ -131,6 +166,10 @@ func TestGetTFEPolicySetDetailsFuncRejectsBlankPolicySetID(t *testing.T) {
 	}
 }
 
+func TestTFEPolicySetDetailsCoversPolicySetAttributes(t *testing.T) {
+	assertMapsAllAttributes(t, reflect.TypeOf(tfe.PolicySet{}), reflect.TypeOf(TFEPolicySetDetails{}), nil)
+}
+
 func TestTFEPolicySetDetails(t *testing.T) {
 	overridable := true
 	tagValue := "production"
@@ -197,6 +236,11 @@ func TestTFEPolicySetDetails(t *testing.T) {
 	}}, details.Policies)
 	assert.Equal(t, []TFEPolicySetTarget{{ID: "ws-123", Name: "workspace"}}, details.Workspaces)
 	assert.Equal(t, []TFEPolicySetTarget{{ID: "prj-123", Name: "project"}}, details.Projects)
+	assert.False(t, details.PoliciesTruncated)
+	assert.False(t, details.WorkspacesTruncated)
+	assert.False(t, details.ProjectsTruncated)
+	assert.False(t, details.WorkspaceExclusionsTruncated)
+	assert.False(t, details.ProjectExclusionsTruncated)
 	assert.Equal(t, matchingLogic, details.TagSelectorMatchingLogic)
 	require.NotNil(t, details.VCSRepo)
 	assert.Equal(t, "example/policies", details.VCSRepo.Identifier)
@@ -214,4 +258,48 @@ func TestTFEPolicySetDetails(t *testing.T) {
 	assert.NotNil(t, empty.WorkspaceExclusions)
 	assert.NotNil(t, empty.ProjectExclusions)
 	assert.NotNil(t, empty.TagSelectors)
+}
+
+func TestTFEPolicySetDetailsLimitsRelationships(t *testing.T) {
+	tests := []struct {
+		name      string
+		count     int
+		truncated bool
+	}{
+		{name: "at limit", count: maxPolicySetRelationshipItems},
+		{name: "over limit", count: maxPolicySetRelationshipItems + 1, truncated: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			policySet := &tfe.PolicySet{
+				PolicyCount:    test.count,
+				WorkspaceCount: test.count,
+				ProjectCount:   test.count,
+			}
+			for range test.count {
+				policySet.Policies = append(policySet.Policies, &tfe.Policy{})
+				policySet.Workspaces = append(policySet.Workspaces, &tfe.Workspace{})
+				policySet.Projects = append(policySet.Projects, &tfe.Project{})
+				policySet.WorkspaceExclusions = append(policySet.WorkspaceExclusions, &tfe.Workspace{})
+				policySet.ProjectExclusions = append(policySet.ProjectExclusions, &tfe.Project{})
+			}
+
+			details := tfePolicySetDetails(policySet)
+			expected := min(test.count, maxPolicySetRelationshipItems)
+			assert.Len(t, details.Policies, expected)
+			assert.Len(t, details.Workspaces, expected)
+			assert.Len(t, details.Projects, expected)
+			assert.Len(t, details.WorkspaceExclusions, expected)
+			assert.Len(t, details.ProjectExclusions, expected)
+			assert.Equal(t, test.truncated, details.PoliciesTruncated)
+			assert.Equal(t, test.truncated, details.WorkspacesTruncated)
+			assert.Equal(t, test.truncated, details.ProjectsTruncated)
+			assert.Equal(t, test.truncated, details.WorkspaceExclusionsTruncated)
+			assert.Equal(t, test.truncated, details.ProjectExclusionsTruncated)
+			assert.Equal(t, test.count, details.PolicyCount)
+			assert.Equal(t, test.count, details.WorkspaceCount)
+			assert.Equal(t, test.count, details.ProjectCount)
+		})
+	}
 }

@@ -36,7 +36,7 @@ type GetTFEPolicyDetailsArguments struct {
 func GetTFEPolicyDetailsTool() *mcp.Tool {
 	return &mcp.Tool{
 		Name:        "get_tfe_policy_details",
-		Description: "Fetch detailed metadata for an individually managed Terraform Cloud or Enterprise policy by its policy ID. If the policy ID is not known, call get_tfe_policy_set_details to find policies associated with a policy set.",
+		Description: "Fetch detailed metadata for an individually managed Terraform Cloud or Enterprise policy whose ID starts with 'pol-'. For a public Registry policy ID that starts with 'policies/', use get_policy_details. If the TFC/TFE policy ID is not known, call get_tfe_policy_set_details to find policies associated with a policy set.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Get TFC/TFE policy details",
 			OpenWorldHint:   jsonschema.Ptr(true),
