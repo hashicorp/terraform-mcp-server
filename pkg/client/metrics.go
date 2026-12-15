@@ -93,10 +93,29 @@ func LoadMetricsConfigFromEnv(logger *log.Logger) MetricsConfig {
 	return config
 }
 
+// ErrorTypeAttributeKey labels mcp_tool_errors_total with why the call failed,
+// so expired tokens and hcpt being down don't look the same
+const ErrorTypeAttributeKey = "error.type"
+
+// error.type values on top of the api error codes (unauthorized, not_found,
+// conflict, rate_limited, unavailable)
+const (
+	ErrorTypeTimeout  = "timeout"
+	ErrorTypeCanceled = "canceled"
+	ErrorTypeOther    = "other"
+)
+
 // RecordToolCallByName is the common core of RecordToolCall,
 // shared by the mark3labs before/after-hook path and the go-sdk middleware
-// path (pkg/mcp-official/tools/middleware.Metrics).
+// path (pkg/mcp-official/tools/middleware.Metrics). errors get error.type
+// other, use RecordToolCallWithErrorType when you know why it failed
 func RecordToolCallByName(ctx context.Context, startTime time.Time, toolErr bool, toolName string, config MetricsConfig, logger *log.Logger) {
+	RecordToolCallWithErrorType(ctx, startTime, toolErr, "", toolName, config, logger)
+}
+
+// RecordToolCallWithErrorType records a tool call like RecordToolCallByName,
+// and labels a failed one with errorType. an empty errorType is recorded as other
+func RecordToolCallWithErrorType(ctx context.Context, startTime time.Time, toolErr bool, errorType, toolName string, config MetricsConfig, logger *log.Logger) {
 	if !config.Enabled || config.ToolCounter == nil {
 		logger.Debugf("Either metrics are not enabled or ToolCounter is NIL! Initialization failed.")
 		return
@@ -114,7 +133,15 @@ func RecordToolCallByName(ctx context.Context, startTime time.Time, toolErr bool
 	config.ToolCallLatencyBucket.Record(ctx, elapsed, attrs)
 	// Record errors if any
 	if toolErr {
-		config.ErrorCounter.Add(ctx, 1, attrs)
+		if errorType == "" {
+			errorType = ErrorTypeOther
+		}
+		config.ErrorCounter.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("tool.name", toolName),
+			attribute.String("service.name", config.ServiceName),
+			attribute.String("service.version", config.ServiceVersion),
+			attribute.String(ErrorTypeAttributeKey, errorType),
+		))
 		logger.Errorf("Recorded error for tool %s", toolName)
 	}
 }

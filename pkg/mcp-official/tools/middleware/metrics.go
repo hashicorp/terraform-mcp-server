@@ -46,7 +46,11 @@ func Metrics(metricsConfig tfeclient.MetricsConfig, logger *log.Logger) mcp.Midd
 			if res, ok := result.(*mcp.CallToolResult); ok && res != nil && res.IsError {
 				toolErr = true
 			}
-			tfeclient.RecordToolCallByName(ctx, start, toolErr, params.Name, metricsConfig, logger)
+			errorType := ""
+			if toolErr {
+				errorType = toolErrorType(ctx, result)
+			}
+			tfeclient.RecordToolCallWithErrorType(ctx, start, toolErr, errorType, params.Name, metricsConfig, logger)
 			// Only successful calls count as an organization using the server
 			if !toolErr {
 				tfeclient.RecordOrgToolCall(ctx, orgNameFromArguments(params.Arguments), metricsConfig, logger)
@@ -55,6 +59,24 @@ func Metrics(metricsConfig tfeclient.MetricsConfig, logger *log.Logger) mcp.Midd
 			return result, err
 		}
 	}
+}
+
+// toolErrorType is why a tool call failed, for the error.type label. APIErrors
+// runs inside this and puts the api error code in _meta, timeouts and cancels
+// show up on ctx, and anything else is other
+func toolErrorType(ctx context.Context, result mcp.Result) string {
+	switch ctx.Err() {
+	case context.DeadlineExceeded:
+		return tfeclient.ErrorTypeTimeout
+	case context.Canceled:
+		return tfeclient.ErrorTypeCanceled
+	}
+	if res, ok := result.(*mcp.CallToolResult); ok && res != nil {
+		if code, ok := res.Meta[MetaErrorCode].(string); ok && code != "" {
+			return code
+		}
+	}
+	return tfeclient.ErrorTypeOther
 }
 
 // orgNameFromArguments returns the terraform_org_name argument of a tool call,

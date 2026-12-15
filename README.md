@@ -787,7 +787,7 @@ First, standard HTTP server metrics are added by wrapping the HTTP mux with otel
 Second, the MCP server records custom tool metrics around tool execution using MCP hooks (BeforeCallTool / AfterCallTool). These emit:
 
 1. mcp_tool_calls_total
-2. mcp_tool_errors_total
+2. mcp_tool_errors_total, labeled with `error.type`: the API error code (`unauthorized`, `not_found`, `conflict`, `rate_limited`, `unavailable`), `timeout`, `canceled`, or `other`
 3. mcp_tool_duration_seconds
 4. mcp_client_type_total
 5. mcp_org_tool_calls_total

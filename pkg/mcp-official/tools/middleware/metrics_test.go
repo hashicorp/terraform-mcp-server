@@ -6,9 +6,12 @@ package middleware
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/hashicorp/go-tfe"
 	tfeclient "github.com/hashicorp/terraform-mcp-server/pkg/client"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	log "github.com/sirupsen/logrus"
@@ -356,4 +359,86 @@ func TestOrgNameFromArguments(t *testing.T) {
 			assert.Equal(t, tt.want, orgNameFromArguments(tt.raw))
 		})
 	}
+}
+
+// errorTypes returns the error.type label of each mcp_tool_errors_total point
+func errorTypes(t *testing.T, reader *sdkmetric.ManualReader) map[string]int64 {
+	t.Helper()
+	errorCalls, found := findInt64SumMetric(t, collectMetrics(t, reader), "mcp_tool_errors_total")
+	require.True(t, found)
+	types := map[string]int64{}
+	for _, p := range errorCalls.DataPoints {
+		value, _ := p.Attributes.Value(tfeclient.ErrorTypeAttributeKey)
+		types[value.AsString()] += p.Value
+	}
+	return types
+}
+
+func TestMetricsMiddleware_LabelsErrorsByType(t *testing.T) {
+	logger := log.New()
+	logger.SetLevel(log.ErrorLevel)
+
+	failWith := func(err error) mcp.MethodHandler {
+		return func(context.Context, string, mcp.Request) (mcp.Result, error) {
+			result := &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}}
+			result.SetError(err)
+			return result, nil
+		}
+	}
+
+	t.Run("api errors use the code from APIErrors", func(t *testing.T) {
+		metricsConfig, reader := newTestMetricsConfig(t)
+		// the same order as the server, APIErrors sits inside Metrics
+		handler := Metrics(metricsConfig, logger)(APIErrors(logger)(failWith(fmt.Errorf("reading workspace: %w", tfe.ErrResourceNotFound))))
+
+		_, err := handler(context.Background(), "tools/call", newCallToolRequest(t, "get_workspace_details", nil))
+		require.NoError(t, err)
+		assert.Equal(t, map[string]int64{"not_found": 1}, errorTypes(t, reader))
+	})
+
+	t.Run("a call that ran out of time is a timeout", func(t *testing.T) {
+		metricsConfig, reader := newTestMetricsConfig(t)
+		handler := ToolCallTimeout(time.Millisecond)(Metrics(metricsConfig, logger)(func(ctx context.Context, _ string, _ mcp.Request) (mcp.Result, error) {
+			<-ctx.Done()
+			return failWith(ctx.Err())(ctx, "", nil)
+		}))
+
+		_, err := handler(context.Background(), "tools/call", newCallToolRequest(t, "slow_tool", nil))
+		require.NoError(t, err)
+		assert.Equal(t, map[string]int64{tfeclient.ErrorTypeTimeout: 1}, errorTypes(t, reader))
+	})
+
+	t.Run("a canceled call is canceled", func(t *testing.T) {
+		metricsConfig, reader := newTestMetricsConfig(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		handler := Metrics(metricsConfig, logger)(failWith(context.Canceled))
+
+		_, err := handler(ctx, "tools/call", newCallToolRequest(t, "list_runs", nil))
+		require.NoError(t, err)
+		assert.Equal(t, map[string]int64{tfeclient.ErrorTypeCanceled: 1}, errorTypes(t, reader))
+	})
+
+	t.Run("anything else is other", func(t *testing.T) {
+		metricsConfig, reader := newTestMetricsConfig(t)
+		handler := Metrics(metricsConfig, logger)(failWith(errors.New("workspace name is required")))
+
+		_, err := handler(context.Background(), "tools/call", newCallToolRequest(t, "create_workspace", nil))
+		require.NoError(t, err)
+		assert.Equal(t, map[string]int64{tfeclient.ErrorTypeOther: 1}, errorTypes(t, reader))
+	})
+
+	t.Run("successful calls don't record an error type", func(t *testing.T) {
+		metricsConfig, reader := newTestMetricsConfig(t)
+		handler := Metrics(metricsConfig, logger)(func(context.Context, string, mcp.Request) (mcp.Result, error) {
+			return &mcp.CallToolResult{}, nil
+		})
+
+		_, err := handler(context.Background(), "tools/call", newCallToolRequest(t, "list_runs", nil))
+		require.NoError(t, err)
+		errorCalls, found := findInt64SumMetric(t, collectMetrics(t, reader), "mcp_tool_errors_total")
+		if found {
+			assert.Empty(t, errorCalls.DataPoints)
+		}
+	})
 }

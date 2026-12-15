@@ -421,3 +421,26 @@ func TestRecordOrgToolCallNoopWhenNotConfigured(t *testing.T) {
 	_, found := orgCallCounts(t, reader)
 	assert.False(t, found)
 }
+
+func TestRecordToolCallWithErrorType(t *testing.T) {
+	config, reader := newTestMetricsConfig(t)
+	logger := testLogger()
+
+	RecordToolCallWithErrorType(context.Background(), time.Now(), true, "unauthorized", "list_runs", config, logger)
+	RecordToolCallByName(context.Background(), time.Now(), true, "list_runs", config, logger)
+	RecordToolCallWithErrorType(context.Background(), time.Now(), false, "ignored", "list_runs", config, logger)
+
+	errorCalls := findInt64SumMetric(t, collectResourceMetrics(t, reader), "mcp_tool_errors_total")
+	types := map[string]int64{}
+	for _, p := range errorCalls.DataPoints {
+		value, _ := p.Attributes.Value(ErrorTypeAttributeKey)
+		types[value.AsString()] += p.Value
+	}
+	// a known type is kept, no type is other, and a successful call adds nothing
+	assert.Equal(t, map[string]int64{"unauthorized": 1, ErrorTypeOther: 1}, types)
+
+	// the call counter isn't split by error type
+	toolCalls := findInt64SumMetric(t, collectResourceMetrics(t, reader), "mcp_tool_calls_total")
+	require.Len(t, toolCalls.DataPoints, 1)
+	assert.EqualValues(t, 3, toolCalls.DataPoints[0].Value)
+}
