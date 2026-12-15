@@ -105,6 +105,10 @@ func Init(ctx context.Context, config *client.MetricsConfig, logger *log.Logger)
 		return nil, fmt.Errorf("failed to create org tool call counter: %w", err)
 	}
 
+	if err := client.RegisterBreakerMetrics(meter); err != nil {
+		return nil, err
+	}
+
 	return func() {
 		logger.Infof("Shutting down metrics exporter..")
 		if err := config.MeterProvider.Shutdown(ctx); err != nil {
