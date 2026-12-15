@@ -220,7 +220,7 @@ func TestBreakerSkipsOtherHosts(t *testing.T) {
 	// and when the HCPT breaker is open, archivist still gets called
 	breaker := breakerFor(hcpt.URL, logger)
 	breaker.mu.Lock()
-	breaker.open(time.Minute, "test")
+	breaker.open(time.Minute, "test", breakerReasonFailures)
 	breaker.mu.Unlock()
 
 	var open *BreakerOpenError

@@ -97,14 +97,17 @@ func (b *circuitBreaker) allow() (probe bool, err error) {
 	switch b.state {
 	case breakerOpen:
 		if wait := b.openUntil.Sub(b.now()); wait > 0 {
+			b.recordRejected()
 			return false, &BreakerOpenError{Address: b.address, RetryAfter: wait}
 		}
 		b.state = breakerHalfOpen
 		b.probing = true
+		b.recordStateChange("half_open", breakerReasonCooldownOver)
 		return true, nil
 	case breakerHalfOpen:
 		if b.probing {
 			// Someone else is already checking, so don't pile on
+			b.recordRejected()
 			return false, &BreakerOpenError{Address: b.address, RetryAfter: time.Second}
 		}
 		b.probing = true
@@ -138,6 +141,7 @@ func (b *circuitBreaker) record(probe bool, result outcome, retryAfter time.Dura
 		if b.state != breakerClosed {
 			b.state = breakerClosed
 			b.logger.WithField("address", b.address).Info("TFE circuit breaker closed, the API is responding again")
+			b.recordStateChange("closed", breakerReasonCheckPassed)
 		}
 		return
 	}
@@ -145,16 +149,17 @@ func (b *circuitBreaker) record(probe bool, result outcome, retryAfter time.Dura
 	b.failures++
 	switch {
 	case result == outcomeDown:
-		b.open(max(b.cooldown, retryAfter), "the API returned 503 Service Unavailable")
+		b.open(max(b.cooldown, retryAfter), "the API returned 503 Service Unavailable", breakerReasonUnavailable)
 	case b.state == breakerHalfOpen:
-		b.open(b.cooldown, "the check after the cooldown failed")
+		b.open(b.cooldown, "the check after the cooldown failed", breakerReasonCheckFailed)
 	case b.failures >= b.threshold:
-		b.open(b.cooldown, fmt.Sprintf("%d failures in a row", b.failures))
+		b.open(b.cooldown, fmt.Sprintf("%d failures in a row", b.failures), breakerReasonFailures)
 	}
 }
 
-// open must be called with mu held
-func (b *circuitBreaker) open(cooldown time.Duration, reason string) {
+// open needs mu held. reason goes in the log, metricReason is the short label
+// for the state change metric
+func (b *circuitBreaker) open(cooldown time.Duration, reason, metricReason string) {
 	wasOpen := b.state == breakerOpen
 	b.state = breakerOpen
 	b.openUntil = b.now().Add(cooldown)
@@ -164,6 +169,7 @@ func (b *circuitBreaker) open(cooldown time.Duration, reason string) {
 			"reason":   reason,
 			"cooldown": cooldown.String(),
 		}).Warn("TFE circuit breaker opened, failing calls until the cooldown is up")
+		b.recordStateChange("open", metricReason)
 	}
 }
 
