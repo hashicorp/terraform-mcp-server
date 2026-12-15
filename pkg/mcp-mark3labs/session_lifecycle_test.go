@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"sync"
@@ -57,6 +58,17 @@ func hasSessionRateLimiter(t *testing.T, rl *client.RateLimitMiddleware, session
 // release it (and its rate-limit bucket) once the server observes the
 // disconnect.
 func TestGetOfficialStreamableServer_SessionLifecycle(t *testing.T) {
+	// starting a session builds its TFE client, which pings the API. without
+	// this it would ping app.terraform.io whenever there's a token in the env
+	// or the credentials file
+	tfe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.api+json")
+		_, _ = w.Write([]byte("{}"))
+	}))
+	t.Cleanup(tfe.Close)
+	t.Setenv("TFE_ADDRESS", tfe.URL)
+	t.Setenv("TFE_TOKEN", "test-token")
+
 	logger := metricsTestLogger()
 	rateLimiter := client.NewRateLimitMiddleware(client.DefaultRateLimitConfig(), logger)
 

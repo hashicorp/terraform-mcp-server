@@ -4,6 +4,9 @@
 package tools
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -60,15 +63,39 @@ func TestUpdateWorkspaceVariableFunc_Validation(t *testing.T) {
 }
 
 func TestUpdateWorkspaceVariableFunc_EmptyValueIsAChange(t *testing.T) {
+	// a fake HCPT so the update can go through without touching the network
+	var updateBody string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.api+json")
+		switch {
+		case r.URL.Path == "/api/v2/organizations/org/workspaces/ws":
+			_, _ = io.WriteString(w, `{"data":{"id":"ws-123","type":"workspaces","attributes":{"name":"ws"}}}`)
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/v2/workspaces/ws-123/vars/var-1":
+			body, _ := io.ReadAll(r.Body)
+			updateBody = string(body)
+			_, _ = io.WriteString(w, `{"data":{"id":"var-1","type":"vars","attributes":{"key":"region","value":"","category":"terraform"}}}`)
+		default:
+			_, _ = io.WriteString(w, "{}")
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("TFE_ADDRESS", server.URL)
+	t.Setenv("TFE_TOKEN", "test-token")
+
 	empty := ""
-	_, _, err := UpdateWorkspaceVariableFunc(t.Context(), nil, UpdateWorkspaceVariableArguments{
+	_, summary, err := UpdateWorkspaceVariableFunc(t.Context(), nil, UpdateWorkspaceVariableArguments{
 		TerraformOrgName: "org",
 		WorkspaceName:    "ws",
 		VariableID:       "var-1",
 		Value:            &empty,
 	})
-	// An empty string is a valid change — gets past validation and fails on the API call.
-	require.Error(t, err)
+
+	// an empty string is a real change, so it gets past validation and is sent
+	// to the API instead of being dropped
+	require.NoError(t, err)
+	require.NotNil(t, summary)
+	assert.Equal(t, "var-1", summary.ID)
+	assert.Contains(t, updateBody, `"value":""`)
 }
 
 func TestUpdateWorkspaceVariableToolOutputSchema(t *testing.T) {

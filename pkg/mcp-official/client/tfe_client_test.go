@@ -5,6 +5,8 @@ package client
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	tfeclient "github.com/hashicorp/terraform-mcp-server/pkg/client"
@@ -23,8 +25,15 @@ import (
 // cross on behalf of any transport.
 
 func TestGetTfeClient_DelegatesPerSession(t *testing.T) {
+	// building a client pings the API, so give it a fake to ping
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.api+json")
+		_, _ = w.Write([]byte("{}"))
+	}))
+	t.Cleanup(server.Close)
+
 	t.Setenv(tfeclient.TerraformToken, "delegation-test-token")
-	t.Setenv(tfeclient.TerraformAddress, "https://app.terraform.io")
+	t.Setenv(tfeclient.TerraformAddress, server.URL)
 
 	sessionA := "official-tfe-session-a"
 	sessionB := "official-tfe-session-b"

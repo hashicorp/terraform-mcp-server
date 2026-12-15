@@ -21,6 +21,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/time/rate"
 )
 
 type posthogCapture struct {
@@ -158,7 +159,12 @@ func TestPosthogStatelessHTTP(t *testing.T) {
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 		nil, // org allowlist
 		toolsets.NewIndividualToolFilter([]string{"list_workspaces"}),
-		client.NewRateLimitMiddleware(client.DefaultRateLimitConfig(), logger),
+		// this test makes a dozen calls in a row from one client, so don't let
+		// the per-client rate limit get in the way
+		client.NewRateLimitMiddleware(client.RateLimitConfig{
+			GlobalLimit: rate.Inf, GlobalBurst: 1,
+			PerSessionLimit: rate.Inf, PerSessionBurst: 1,
+		}, logger),
 		client.MetricsConfig{},
 		analytics,
 	)
