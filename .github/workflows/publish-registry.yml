@@ -40,7 +40,7 @@ jobs:
             go.sum
 
       - name: Run unit tests
-        run: go test ./...
+        run: make test-offline
 
       - name: Build release artifacts
         run: make crt-build
