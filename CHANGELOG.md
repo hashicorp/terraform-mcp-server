@@ -2,7 +2,7 @@
 
 BREAKING CHANGES
 
-* The server now runs on the official MCP Go SDK by default, for both stdio and streamable HTTP. Tool responses that used a JSON:API envelope are now flat JSON, and hand-written HTTP clients must send `Accept: application/json, text/event-stream`. Set `TF_X_OFFICIAL_SDK_ENABLED=false` to fall back to the previous server. The fallback is temporary.
+* The server now runs on the official MCP Go SDK by default, for both stdio and streamable HTTP. Tool responses that used a JSON:API envelope are now flat JSON, and hand-written HTTP clients must send `Accept: application/json, text/event-stream`. Set `TF_X_OFFICIAL_SDK_ENABLED=false` to fall back to the previous server. The fallback is temporary. [582](https://github.com/hashicorp/terraform-mcp-server/pull/582)
 
 IMPROVEMENTS
 
@@ -15,6 +15,10 @@ IMPROVEMENTS
 * Calls to HCP Terraform / TFE go through a circuit breaker. After 5 `502`s, `503`s, `504`s or network errors in a row, or as soon as a read keeps getting `503`s like during HCPT maintenance, calls fail right away for 30 seconds instead of waiting on the API, then one call goes through to check if it's back. Tool calls get the `unavailable` error code and the token check returns a `503` with `Retry-After`. Set `MCP_TFE_BREAKER_THRESHOLD` and `MCP_TFE_BREAKER_COOLDOWN` to tune it, `0` turns it off. [692](https://github.com/hashicorp/terraform-mcp-server/pull/692)
 * Add optional MCP analytics through PostHog. Setting `MCP_POSTHOG_PROJECT_TOKEN` (or `posthog.projectToken` or `posthog.existingSecret` in the Helm chart) sends each tool call's name, duration, whether it failed, client, session, organization, optional environment, and the agent's stated reason to that PostHog project. Tool arguments, results and error messages are never sent, and nothing is sent without a token.
 * In stateless mode, `MCP_RATE_LIMIT_SESSION` now applies per client, keyed on a hash of the Terraform token when `MCP_REQUIRE_TOKEN` or the organization allowlist checked it, and on the client IP otherwise, so one client can't use up the global limit for everyone. IPv6 clients are limited by their /64. A client or session over its own limit no longer counts against the global limit, in stateful mode too. **If you run stateless mode behind a load balancer without `MCP_REQUIRE_TOKEN`**, every client has the load balancer's IP and shares one `MCP_RATE_LIMIT_SESSION` bucket (5 rps by default, lower than the global 10), so set `MCP_REMOTE_IP_METHOD` (and `MCP_XFF_TRUSTED_HOPS` if needed) when you upgrade, or turn on `MCP_REQUIRE_TOKEN`. [678](https://github.com/hashicorp/terraform-mcp-server/pull/678)
+
+FIXES
+
+* On the official server, `create_no_code_workspace` now reads module inputs through the supported `go-tfe` no-code variables API instead of a hand-built private registry URL. Sensitive inputs are skipped when Terraform can provide them through defaults or global variables. Required sensitive inputs are rejected to comply with the MCP [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#user-interaction-model) elicitation spec security and safety guidelines. [691](https://github.com/hashicorp/terraform-mcp-server/pull/691)
 
 # 1.5.0
 
