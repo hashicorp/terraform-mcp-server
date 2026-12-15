@@ -50,4 +50,20 @@ jobs:
             --set mcpServer.enableTfOperations=true \
             --set otel.enabled=true \
             --set otel.metricsEndpoint=http://collector:4318 \
-            --set ingress.enabled=true
+            --set ingress.enabled=true \
+            --set mcpServer.remoteIpMethod=X-Forwarded-For \
+            --set mcpServer.xffTrustedHops=1 \
+            --set mcpServer.requireToken=true \
+            --set mcpServer.rateLimit.global=20:40 \
+            --set mcpServer.rateLimit.session=10:20 \
+            --set 'extraEnv[0].name=MCP_TOOL_CALL_TIMEOUT' \
+            --set 'extraEnv[0].value=45s'
+
+      - name: Template chart (bad client ip settings fail)
+        run: |
+          if helm template helm/terraform-mcp-server --set mcpServer.remoteIpMethod=x-forwarded-for >/dev/null 2>&1; then
+            echo "expected an unknown remoteIpMethod to fail"; exit 1
+          fi
+          if helm template helm/terraform-mcp-server --set mcpServer.remoteIpMethod=X-Forwarded-For >/dev/null 2>&1; then
+            echo "expected X-Forwarded-For without xffTrustedHops to fail"; exit 1
+          fi
