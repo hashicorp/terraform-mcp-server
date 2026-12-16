@@ -105,6 +105,9 @@ func TestGetOfficialStreamableServer_SessionLifecycle(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return client.GetHttpClient(sessionID) != nil
 	}, time.Second, 10*time.Millisecond, "expected a session HTTP client to be pre-warmed on session init")
+	require.Eventually(t, func() bool {
+		return client.GetTfeClient(sessionID) != nil
+	}, time.Second, 10*time.Millisecond, "expected a session TFE client to be created on session init")
 
 	// Seed a per-session rate-limit bucket so we can also prove it gets
 	// cleaned up alongside the cached clients.
@@ -118,6 +121,9 @@ func TestGetOfficialStreamableServer_SessionLifecycle(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return client.GetHttpClient(sessionID) == nil
 	}, time.Second, 10*time.Millisecond, "expected the session HTTP client to be released after disconnect")
+	require.Eventually(t, func() bool {
+		return client.GetTfeClient(sessionID) == nil
+	}, time.Second, 10*time.Millisecond, "expected the session TFE client to be released after disconnect")
 
 	assert.False(t, hasSessionRateLimiter(t, rateLimiter, sessionID), "expected the per-session rate limit bucket to be released after disconnect")
 }

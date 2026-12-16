@@ -1040,6 +1040,7 @@ terraform-mcp-server stdio
 |---------|-------------|
 | `make build` | Build the binary |
 | `make test` | Run all tests |
+| `make test-offline` | Run all tests with no internet access, like CI |
 | `make test-e2e` | Run end-to-end tests |
 | `make test-e2e-legacy` | Run end-to-end tests against the legacy rollback server |
 | `make docker-build` | Build Docker image |

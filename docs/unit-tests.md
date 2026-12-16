@@ -30,6 +30,24 @@ Unit tests must not require credentials or make external network calls. Use:
 
 Do not weaken an assertion or skip a test only to make a change pass.
 
+CI runs the tests with `make test-offline`, which sends every outbound HTTP
+call to a proxy on a closed local port. A test that tries to reach the
+internet fails with an error like:
+
+```text
+proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused
+```
+
+Point that test at an `httptest.Server` instead. Run `make test-offline`
+locally to check before you push. It also clears `TFE_TOKEN`, but tests can
+still find a token in `~/.terraform.d/credentials.tfrc.json` from
+`terraform login`, so a test that builds a TFE client should always set
+`TFE_ADDRESS` to a fake server.
+
+This only catches HTTP clients that use the proxy settings from the
+environment, which includes `go-tfe`, `go-retryablehttp` and Go's default
+client.
+
 ## Run tests
 
 Run the changed package while developing:
@@ -47,7 +65,7 @@ go test ./cmd/... ./pkg/... ./version/...
 Run the CI unit-test target:
 
 ```shell
-make test
+make test-offline
 ```
 
 > [!CAUTION]

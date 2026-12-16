@@ -29,5 +29,6 @@ jobs:
       - name: Download dependencies
         run: make deps
 
+      # fails any test that tries to reach the internet, see docs/unit-tests.md
       - name: Run unit tests
-        run: make test
+        run: make test-offline

@@ -16,7 +16,7 @@ LOADTEST_FLAGS ?=
 # Build flags
 LDFLAGS=-ldflags="-s -w"
 
-.PHONY: all build crt-build test test-e2e test-e2e-legacy test-security clean deps docker-build run-http run-http-secure docker-run-http loadtest test-http test-hcpt cleanup-test-containers update-server-json-version help
+.PHONY: all build crt-build test test-offline test-e2e test-e2e-legacy test-security clean deps docker-build run-http run-http-secure docker-run-http loadtest test-http test-hcpt cleanup-test-containers update-server-json-version help
 
 # Default target
 all: build
@@ -38,6 +38,19 @@ crt-build:
 # Run tests
 test:
 	$(GO) test -v ./...
+
+# Run the tests with no internet access, the way CI does. Every outbound HTTP
+# call goes to a proxy on a closed local port, so a test that tries to reach
+# app.terraform.io or anything else fails right away instead of passing or
+# hanging depending on whether it's up. Go never proxies localhost, so httptest
+# servers still work. The live tests under test/terraform skip without TFE_TOKEN.
+# Modules are downloaded first since the go command uses the same proxy settings.
+# e2e is left out, it builds the Docker image and calls the real registry, and
+# runs in its own workflow.
+OFFLINE_PROXY := http://127.0.0.1:9
+test-offline:
+	$(GO) mod download
+	HTTPS_PROXY=$(OFFLINE_PROXY) HTTP_PROXY=$(OFFLINE_PROXY) https_proxy=$(OFFLINE_PROXY) http_proxy=$(OFFLINE_PROXY) NO_PROXY= no_proxy= TFE_TOKEN= $(GO) test -count=1 -v $$($(GO) list ./... | grep -v /e2e$$)
 
 # Run e2e tests
 test-e2e:
@@ -123,6 +136,7 @@ help:
 	@echo "  build                   - Build the binary"
 	@echo "  crt-build               - Build using crt-build script"
 	@echo "  test                    - Run all tests"
+	@echo "  test-offline            - Run all tests with no internet access, like CI"
 	@echo "  test-e2e                - Run end-to-end tests"
 	@echo "  test-e2e-legacy         - Run end-to-end tests against the legacy mark3labs server"
 	@echo "  test-hcpt               - Run hcpt tests (optional: RUN=<pattern> to filter tests)"
