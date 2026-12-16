@@ -44,19 +44,19 @@ make test-e2e-legacy
 Run all E2E tests directly:
 
 ```bash
-go test ./e2e -v -count=1
+go test -tags e2e ./e2e -v -count=1
 ```
 
 Run the provider search tests:
 
 ```bash
-go test ./e2e -run 'TestSearchProviders' -v -count=1
+go test -tags e2e ./e2e -run 'TestSearchProviders' -v -count=1
 ```
 
 Run the CORS tests:
 
 ```bash
-go test ./e2e -run '^TestCORSE2E$' -v -count=1
+go test -tags e2e ./e2e -run '^TestCORSE2E$' -v -count=1
 ```
 
 ## Test Lifecycle
