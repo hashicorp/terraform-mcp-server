@@ -1,6 +1,8 @@
 // Copyright IBM Corp. 2025, 2026
 // SPDX-License-Identifier: MPL-2.0
 
+//go:build e2e
+
 package e2e
 
 import (
