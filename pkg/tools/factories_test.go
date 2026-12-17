@@ -9,14 +9,20 @@ import (
 	"github.com/hashicorp/terraform-mcp-server/pkg/toolsets"
 )
 
-// TestToolFactoriesStayInSyncWithAllTools helps keep toolsets.AllTools and toolFactories in sync
-// This test fails when someone adds a tool to registry.go and forgets to add its builder to factories.go or vice versa
+// TestToolFactoriesStayInSyncWithAllTools helps keep legacy-supported tools and toolFactories in sync.
+// Official-only tools intentionally have no mark3labs factory.
 func TestToolFactoriesStayInSyncWithAllTools(t *testing.T) {
 	known := make(map[string]bool, len(toolsets.AllTools))
 	for _, td := range toolsets.AllTools {
 		known[td.Name] = true
 		_, plain := toolFactories[td.Name]
 		_, special := specialFactories[td.Name]
+		if td.OfficialOnly {
+			if plain || special {
+				t.Errorf("official-only tool %q has a legacy factory", td.Name)
+			}
+			continue
+		}
 		if !plain && !special {
 			t.Errorf("toolsets.AllTools has %q but no factory builds it", td.Name)
 

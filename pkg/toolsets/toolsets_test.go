@@ -403,6 +403,8 @@ func TestKnownToolNames(t *testing.T) {
 		"get_module_details",
 		"search_policies",
 		"get_policy_details",
+		"get_tfe_policy_details",
+		"get_tfe_policy_set_details",
 		"list_workspaces",
 		"create_workspace",
 		"search_private_modules",
@@ -421,6 +423,32 @@ func TestKnownToolNames(t *testing.T) {
 	// Verify count matches AllTools (the single source of truth in registry.go)
 	if len(validTools) != len(AllTools) {
 		t.Errorf("KnownToolNames() returned %d tools, want %d", len(validTools), len(AllTools))
+	}
+}
+
+func TestTFEPolicyDetailToolsAreAuthenticatedAndOfficialOnly(t *testing.T) {
+	want := map[string]bool{
+		"get_tfe_policy_details":     false,
+		"get_tfe_policy_set_details": false,
+	}
+
+	for _, tool := range AllTools {
+		if _, ok := want[tool.Name]; !ok {
+			continue
+		}
+		want[tool.Name] = true
+		if !tool.RequiresTFE {
+			t.Errorf("%s must require TFE authentication", tool.Name)
+		}
+		if !tool.OfficialOnly {
+			t.Errorf("%s must remain official-only", tool.Name)
+		}
+	}
+
+	for name, found := range want {
+		if !found {
+			t.Errorf("AllTools missing %s", name)
+		}
 	}
 }
 

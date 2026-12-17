@@ -10,12 +10,14 @@ type ToolDef struct {
 	Toolset       string
 	RequiresTFE   bool // needs an authenticated TFE/TFC session before it's registered
 	RequiresTFOps bool // additionally gated behind ENABLE_TF_OPERATIONS=true
+	// OfficialOnly marks tools explicitly not covered on the mark3labs rollback server.
+	// Remove this field and its checks when the mark3labs server is removed.
+	OfficialOnly bool
 }
 
-// AllTools is the full list of tools known to the server. Both the
-// mark3labs and official-SDK registration code should walk this via
-// ToolFilter.EnabledTools instead of hardcoding their own per-tool
-// if-chain (see filter.go).
+// AllTools is the full list of tools known to the server. Both registration
+// paths walk this via ToolFilter.EnabledTools; mark3labs skips OfficialOnly
+// entries (see filter.go).
 var AllTools = []ToolDef{
 	// Public Registry tools (providers, modules, policies) — no TFE session needed
 	{Name: "search_provider_docs", Toolset: Registry},
@@ -95,6 +97,8 @@ var AllTools = []ToolDef{
 	{Name: "read_workspace_tags", Toolset: Terraform, RequiresTFE: true},
 	{Name: "attach_policy_set_to_workspaces", Toolset: Terraform, RequiresTFE: true},
 	{Name: "list_workspace_policy_sets", Toolset: Terraform, RequiresTFE: true},
+	{Name: "get_tfe_policy_details", Toolset: Terraform, RequiresTFE: true, OfficialOnly: true},
+	{Name: "get_tfe_policy_set_details", Toolset: Terraform, RequiresTFE: true, OfficialOnly: true},
 
 	// Terraform - Stacks
 	{Name: "list_stacks", Toolset: Terraform, RequiresTFE: true},

@@ -20,6 +20,10 @@ FIXES
 
 * On the official server, `create_no_code_workspace` now reads module inputs through the supported `go-tfe` no-code variables API instead of a hand-built private registry URL. Sensitive inputs are skipped when Terraform can provide them through defaults or global variables. Required sensitive inputs are rejected to comply with the MCP [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#user-interaction-model) elicitation spec security and safety guidelines. [691](https://github.com/hashicorp/terraform-mcp-server/pull/691)
 
+FEATURES
+
+* [New Tools] Add official-SDK `get_tfe_policy_details` and `get_tfe_policy_set_details` tools for reading authenticated HCP Terraform and Terraform Enterprise policy metadata, policy-set configuration, and scope. Policy source code is not downloaded or returned. [696](https://github.com/hashicorp/terraform-mcp-server/pull/696)
+
 # 1.5.0
 
 IMPROVEMENTS

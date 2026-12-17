@@ -14,6 +14,82 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func TestGetTFEPolicyDetailsTools(t *testing.T) {
+	if !officialEndpoint() {
+		t.Skip("TFE policy detail tools are available on the official SDK server")
+	}
+	requireTfOperations(t)
+
+	client := tfeClient(t)
+	requirePolicySetsEntitlement(t, client)
+
+	s := newTestingSession(t)
+	defer s.Close()
+
+	workspaceName := randomName("ws-policy-details-")
+	workspace, err := client.Workspaces.Create(t.Context(), tfeOrgName, tfe.WorkspaceCreateOptions{
+		Name: &workspaceName,
+	})
+	require.NoError(t, err, "setup: failed to create workspace via TFE API")
+	defer client.Workspaces.SafeDeleteByID(t.Context(), workspace.ID)
+
+	policyName := randomName("policy-details-")
+	policyDescription := "Policy details HCPT fixture"
+	policy, err := client.Policies.Create(t.Context(), tfeOrgName, tfe.PolicyCreateOptions{
+		Name:             &policyName,
+		Description:      &policyDescription,
+		Kind:             tfe.Sentinel,
+		EnforcementLevel: tfe.EnforcementMode(tfe.EnforcementAdvisory),
+	})
+	require.NoError(t, err, "setup: failed to create policy via TFE API")
+	defer client.Policies.Delete(t.Context(), policy.ID)
+
+	policySetName := randomName("policy-set-details-")
+	policySet, err := client.PolicySets.Create(t.Context(), tfeOrgName, tfe.PolicySetCreateOptions{
+		Name:       &policySetName,
+		Policies:   []*tfe.Policy{{ID: policy.ID}},
+		Workspaces: []*tfe.Workspace{{ID: workspace.ID}},
+	})
+	require.NoError(t, err, "setup: failed to create policy set via TFE API")
+	defer client.PolicySets.Delete(t.Context(), policySet.ID)
+
+	t.Run("returns policy details", func(t *testing.T) {
+		result, resultText := callTool(t, s, "get_tfe_policy_details", map[string]any{
+			"policy_id": policy.ID,
+		})
+
+		require.False(t, result.IsError, "get_tfe_policy_details should not return an error: %s", resultText)
+		assert.Equal(t, policy.ID, gjson.Get(resultText, "id").String())
+		assert.Equal(t, policyName, gjson.Get(resultText, "name").String())
+		assert.Equal(t, "sentinel", gjson.Get(resultText, "kind").String())
+		assert.Equal(t, "advisory", gjson.Get(resultText, "enforcement_level").String())
+	})
+
+	t.Run("returns policy set details", func(t *testing.T) {
+		result, resultText := callTool(t, s, "get_tfe_policy_set_details", map[string]any{
+			"policy_set_id": policySet.ID,
+		})
+
+		require.False(t, result.IsError, "get_tfe_policy_set_details should not return an error: %s", resultText)
+		assert.Equal(t, policySet.ID, gjson.Get(resultText, "id").String())
+		assert.Equal(t, policySetName, gjson.Get(resultText, "name").String())
+		assert.Equal(t, policy.ID, gjson.Get(resultText, "policies.0.id").String())
+		assert.Equal(t, workspace.ID, gjson.Get(resultText, "workspaces.0.id").String())
+	})
+
+	t.Run("rejects unknown IDs", func(t *testing.T) {
+		policyResult, _ := callTool(t, s, "get_tfe_policy_details", map[string]any{
+			"policy_id": "pol-doesnotexist123",
+		})
+		assert.True(t, policyResult.IsError)
+
+		policySetResult, _ := callTool(t, s, "get_tfe_policy_set_details", map[string]any{
+			"policy_set_id": "polset-doesnotexist123",
+		})
+		assert.True(t, policySetResult.IsError)
+	})
+}
+
 func TestListWorkspacePolicySets(t *testing.T) {
 	requireTfOperations(t)
 

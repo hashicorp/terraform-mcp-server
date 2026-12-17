@@ -218,6 +218,12 @@ var officialFactories = map[string]func(svr *mcp.Server, logger *slog.Logger){
 	"list_workspace_policy_sets": func(svr *mcp.Server, _ *slog.Logger) {
 		mcp.AddTool(svr, tfeTools.ListWorkspacePolicySetsTool(), tfeTools.ListWorkspacePolicySetsFunc)
 	},
+	"get_tfe_policy_details": func(svr *mcp.Server, _ *slog.Logger) {
+		mcp.AddTool(svr, tfeTools.GetTFEPolicyDetailsTool(), tfeTools.GetTFEPolicyDetailsFunc)
+	},
+	"get_tfe_policy_set_details": func(svr *mcp.Server, _ *slog.Logger) {
+		mcp.AddTool(svr, tfeTools.GetTFEPolicySetDetailsTool(), tfeTools.GetTFEPolicySetDetailsFunc)
+	},
 	"attach_policy_set_to_workspaces": func(svr *mcp.Server, _ *slog.Logger) {
 		mcp.AddTool(svr, tfeTools.AttachPolicySetToWorkspacesTool(), tfeTools.AttachPolicySetToWorkspacesFunc)
 	},

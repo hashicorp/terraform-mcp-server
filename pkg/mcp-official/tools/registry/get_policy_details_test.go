@@ -15,6 +15,8 @@ func TestGetPolicyDetailsTool(t *testing.T) {
 	tool := GetPolicyDetailsTool()
 
 	assert.Equal(t, "get_policy_details", tool.Name)
+	assert.Contains(t, tool.Description, "get_tfe_policy_details")
+	assert.Contains(t, tool.Description, "pol-")
 	require.NotNil(t, tool.Annotations)
 	assert.Equal(t, "Fetch detailed Terraform policy documentation using a terraform_policy_id", tool.Annotations.Title)
 
