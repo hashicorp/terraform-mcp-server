@@ -85,12 +85,8 @@ npx @modelcontextprotocol/inspector \
   --transport http
 ```
 
-## Test the legacy rollback path
-
-Set `TF_X_OFFICIAL_SDK_ENABLED=false` when launching the stdio server or
-starting the Streamable HTTP server. Both implementations use `/mcp`. The old
-`/mcp/official` preview path remains only as a temporary compatibility alias;
-do not use it in new configurations or tests.
+The old `/mcp/official` preview path remains only as a temporary
+compatibility alias; do not use it in new configurations or tests.
 
 ## What to verify
 

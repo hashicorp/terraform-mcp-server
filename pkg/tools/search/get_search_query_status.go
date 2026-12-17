@@ -12,9 +12,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/go-tfe"
-	"github.com/hashicorp/terraform-mcp-server/pkg/client"
-	"github.com/mark3labs/mcp-go/mcp"
-	"github.com/mark3labs/mcp-go/server"
+
 	log "github.com/sirupsen/logrus"
 )
 
@@ -59,54 +57,6 @@ func defaultQueryStatusPollConfig() queryStatusPollConfig {
 	}
 }
 
-// GetQueryStatus gets the current status and details of an HCP Terraform query run.
-func GetQueryStatus(logger *log.Logger) server.ServerTool {
-	return server.ServerTool{
-		Tool: mcp.NewTool("get_search_query_status",
-			mcp.WithDescription(getQueryStatusDescription),
-			mcp.WithTitleAnnotation("Get HCP Terraform query run status"),
-			mcp.WithOpenWorldHintAnnotation(true),
-			mcp.WithReadOnlyHintAnnotation(true),
-			mcp.WithDestructiveHintAnnotation(false),
-			mcp.WithString("query_run_id",
-				mcp.Required(),
-				mcp.Description("Query run ID returned by execute_search_query as query_run_id (or an existing authorized QueryRun ID)."),
-			),
-			mcp.WithOutputSchema[queryStatusResponse](),
-		),
-		Handler: func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return getQueryStatusHandler(ctx, request, logger)
-		},
-	}
-}
-
-func getQueryStatusHandler(ctx context.Context, request mcp.CallToolRequest, logger *log.Logger) (*mcp.CallToolResult, error) {
-	return getQueryStatusHandlerWithConfig(ctx, request, logger, defaultQueryStatusPollConfig())
-}
-
-func getQueryStatusHandlerWithConfig(ctx context.Context, request mcp.CallToolRequest, logger *log.Logger, config queryStatusPollConfig) (*mcp.CallToolResult, error) {
-	queryRunID, err := request.RequireString("query_run_id")
-	queryRunID = strings.TrimSpace(queryRunID)
-	if err != nil || queryRunID == "" {
-		return toolErrorf(logger, "get_search_query_status", "missing required input: query_run_id")
-	}
-	if config.pollInterval <= 0 {
-		return toolErrorf(logger, "get_search_query_status", "poll interval must be greater than zero")
-	}
-	if config.waitBudget <= 0 {
-		return toolErrorf(logger, "get_search_query_status", "wait budget must be greater than zero")
-	}
-
-	pollCtx, cancel := context.WithTimeoutCause(ctx, config.waitBudget, errQueryStatusWaitBudgetExceeded)
-	defer cancel()
-
-	tfeClient, err := client.GetTfeClientFromContext(pollCtx, logger)
-	if err != nil {
-		return toolErrorf(logger, "get_search_query_status", "%v", TerraformClientUnavailableError(err))
-	}
-	return getQueryStatusWithClient(ctx, pollCtx, tfeClient, queryRunID, logger, config)
-}
-
 // PollQueryStatus shares bounded polling without coupling the result to either MCP SDK.
 func PollQueryStatus(ctx context.Context, tfeClient *tfe.Client, queryRunID string, logger *log.Logger) (*QueryStatusResponse, error) {
 	queryRunID = strings.TrimSpace(queryRunID)
@@ -117,27 +67,6 @@ func PollQueryStatus(ctx context.Context, tfeClient *tfe.Client, queryRunID stri
 	pollCtx, cancel := context.WithTimeoutCause(ctx, config.waitBudget, errQueryStatusWaitBudgetExceeded)
 	defer cancel()
 	return waitForQueryStatus(ctx, pollCtx, tfeClient, queryRunID, config.pollInterval, logger)
-}
-
-func getQueryStatusWithClient(ctx, pollCtx context.Context, tfeClient *tfe.Client, queryRunID string, logger *log.Logger, config queryStatusPollConfig) (*mcp.CallToolResult, error) {
-	queryRunID = strings.TrimSpace(queryRunID)
-	if queryRunID == "" {
-		return toolErrorf(logger, "get_search_query_status", "missing required input: query_run_id")
-	}
-	if err := callerCancellation(ctx); err != nil {
-		return toolErrorf(logger, "get_search_query_status", "%v", QueryStatusUnavailableError(err))
-	}
-
-	response, err := waitForQueryStatus(ctx, pollCtx, tfeClient, queryRunID, config.pollInterval, logger)
-	if err != nil {
-		return toolErrorf(logger, "get_search_query_status", "%v", QueryStatusUnavailableError(err))
-	}
-
-	formatted, err := FormatQueryStatus(response)
-	if err != nil {
-		return toolErrorf(logger, "get_search_query_status", "%v", QueryStatusUnavailableError(err))
-	}
-	return mcp.NewToolResultStructured(response, formatted), nil
 }
 
 // FormatQueryStatus preserves the human-readable instruction plus exact JSON fallback.

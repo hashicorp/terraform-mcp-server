@@ -14,10 +14,6 @@ import (
 	"strings"
 
 	"github.com/hashicorp/go-tfe"
-	"github.com/hashicorp/terraform-mcp-server/pkg/client"
-	"github.com/mark3labs/mcp-go/mcp"
-	"github.com/mark3labs/mcp-go/server"
-	log "github.com/sirupsen/logrus"
 )
 
 type executeQueryConfiguration struct {
@@ -45,72 +41,6 @@ type executeQueryOptions struct {
 }
 
 const executeQuerySource = "terraform-mcp"
-
-// ExecuteQuery creates and immediately executes an HCP Terraform no-code query.
-func ExecuteQuery(logger *log.Logger) server.ServerTool {
-	return server.ServerTool{
-		Tool: mcp.NewTool("execute_search_query",
-			mcp.WithDescription(executeQueryDescription),
-			mcp.WithTitleAnnotation("Create and execute an HCP Terraform no-code query"),
-			mcp.WithOpenWorldHintAnnotation(true),
-			mcp.WithReadOnlyHintAnnotation(false),
-			mcp.WithDestructiveHintAnnotation(false),
-			mcp.WithString(ScopeOrganizationInput, mcp.Description(QueryOrganizationDescription)),
-			mcp.WithString("workspace_name", mcp.Description(QueryWorkspaceDescription)),
-			mcp.WithString("query_configuration",
-				mcp.Required(),
-				mcp.Description(
-					"JSON object containing no_code_query_providers and optional generate_config_out. "+
-						"Use get_search_list_resource_schemas and generate_search_query_configuration to construct this value. "+
-						"Every resource_type must be an exact list_resource_schemas key; ordinary managed "+
-						"resource names are not necessarily supported list resources. The tool adds the JSON:API "+
-						"envelope and workspace relationship automatically.",
-				),
-			),
-			mcp.WithSchemaAdditionalProperties(false),
-			mcp.WithOutputSchema[ExecuteQueryResponse](),
-		),
-		Handler: func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return executeQueryHandler(ctx, request, logger)
-		},
-	}
-}
-
-func executeQueryHandler(ctx context.Context, request mcp.CallToolRequest, logger *log.Logger) (*mcp.CallToolResult, error) {
-	scope, interactionResult := resolveMark3LabsScope(ctx, ResolveSearchScope(request.GetString(ScopeOrganizationInput, ""), request.GetString(ScopeWorkspaceInput, "")), QuerySourceScope)
-	if interactionResult != nil {
-		return interactionResult, nil
-	}
-	organizationName, workspaceName := scope.Organization.Value, scope.Workspace.Value
-
-	rawConfiguration, err := request.RequireString("query_configuration")
-	if err != nil || strings.TrimSpace(rawConfiguration) == "" {
-		return toolErrorf(logger, "execute_search_query", "missing required input: query_configuration")
-	}
-
-	err = ValidateQueryConfiguration(rawConfiguration)
-	if err != nil {
-		return toolErrorf(logger, "execute_search_query", "invalid query_configuration: %v", err)
-	}
-
-	tfeClient, err := client.GetTfeClientFromContext(ctx, logger)
-	if err != nil {
-		return toolErrorf(logger, "execute_search_query", "failed to get Terraform client; check session configuration")
-	}
-	return executeQueryWithClient(ctx, tfeClient, organizationName, workspaceName, rawConfiguration, logger)
-}
-
-func executeQueryWithClient(ctx context.Context, tfeClient *tfe.Client, organizationName, workspaceName, rawConfiguration string, logger *log.Logger) (*mcp.CallToolResult, error) {
-	result, err := SubmitQuery(ctx, tfeClient, organizationName, workspaceName, rawConfiguration)
-	if err != nil {
-		return toolErrorf(logger, "execute_search_query", "%v", err)
-	}
-	text, err := json.Marshal(result)
-	if err != nil {
-		return toolErrorf(logger, "execute_search_query", "failed to format query result")
-	}
-	return mcp.NewToolResultStructured(result, string(text)), nil
-}
 
 // ExecuteQueryResponse contains the sole backend field exposed after query creation.
 type ExecuteQueryResponse struct {

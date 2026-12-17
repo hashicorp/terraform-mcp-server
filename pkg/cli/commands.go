@@ -8,7 +8,7 @@ import (
 	stdlog "log"
 
 	"github.com/hashicorp/terraform-mcp-server/pkg/logging"
-	mcpmark3labs "github.com/hashicorp/terraform-mcp-server/pkg/mcp-mark3labs"
+	mcpofficial "github.com/hashicorp/terraform-mcp-server/pkg/mcp-official"
 	"github.com/hashicorp/terraform-mcp-server/pkg/otelmetrics"
 	"github.com/hashicorp/terraform-mcp-server/pkg/toolsets"
 	"github.com/hashicorp/terraform-mcp-server/version"
@@ -43,7 +43,7 @@ var (
 
 			enabledToolsets := getToolsetsFromCmd(cmd.Root(), logger)
 
-			if err := runStdioServer(logger, enabledToolsets); err != nil {
+			if err := mcpofficial.RunStdioServer(logger, enabledToolsets); err != nil {
 				stdlog.Fatal("failed to run stdio server:", err)
 			}
 		},
@@ -93,7 +93,7 @@ var (
 			metricsConfig, shutdownMetrics := otelmetrics.Setup(logger)
 			defer shutdownMetrics()
 
-			if err := mcpmark3labs.RunHTTPServer(logger, host, port, endpointPath, heartbeatInterval, enabledToolsets, metricsConfig, organizationAllowlist, rootCmd); err != nil {
+			if err := mcpofficial.RunHTTPServer(logger, host, port, endpointPath, heartbeatInterval, enabledToolsets, metricsConfig, organizationAllowlist, rootCmd); err != nil {
 				stdlog.Fatal("failed to run streamableHTTP server:", err)
 			}
 		},

@@ -16,7 +16,7 @@ LOADTEST_FLAGS ?=
 # Build flags
 LDFLAGS=-ldflags="-s -w"
 
-.PHONY: all build crt-build test test-offline test-e2e test-e2e-legacy test-security clean deps docker-build run-http run-http-secure docker-run-http loadtest test-http test-hcpt cleanup-test-containers update-server-json-version help
+.PHONY: all build crt-build test test-offline test-e2e test-security clean deps docker-build run-http run-http-secure docker-run-http loadtest test-http test-hcpt cleanup-test-containers update-server-json-version help
 
 # Default target
 all: build
@@ -55,10 +55,6 @@ test-offline:
 # Run e2e tests
 test-e2e:
 	@trap '$(MAKE) cleanup-test-containers' EXIT; $(GO) test -v --tags e2e ./e2e
-
-# Run e2e tests against the legacy mark3labs server (rollback path).
-test-e2e-legacy:
-	@trap '$(MAKE) cleanup-test-containers' EXIT; TF_X_OFFICIAL_SDK_ENABLED=false $(GO) test -v --tags e2e ./e2e
 
 # Run hcpt tests
 # Usage: make test-hcpt RUN=TestWorkspace
@@ -138,7 +134,6 @@ help:
 	@echo "  test                    - Run all tests"
 	@echo "  test-offline            - Run all tests with no internet access, like CI"
 	@echo "  test-e2e                - Run end-to-end tests"
-	@echo "  test-e2e-legacy         - Run end-to-end tests against the legacy mark3labs server"
 	@echo "  test-hcpt               - Run hcpt tests (optional: RUN=<pattern> to filter tests)"
 	@echo "  test-security           - Run security-related tests"
 	@echo "  test-http               - Test StreamableHTTP health endpoint"

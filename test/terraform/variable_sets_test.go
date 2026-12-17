@@ -65,7 +65,7 @@ func TestVariableSetHappyPath(t *testing.T) {
 		require.False(t, listResult.IsError, "list_variable_sets should not return an error")
 		require.NotEmpty(t, listResultText, "list_variable_sets result should not be empty")
 
-		assert.Greater(t, int(gjson.Get(listResultText, listPath()+".#").Int()), 0,
+		assert.Greater(t, int(gjson.Get(listResultText, "items.#").Int()), 0,
 			"list_variable_sets should return at least one item after creation")
 		assert.Contains(t, listResultText, varSetID,
 			"list_variable_sets response should include the created variable set ID")

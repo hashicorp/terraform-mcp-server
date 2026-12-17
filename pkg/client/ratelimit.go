@@ -15,8 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mark3labs/mcp-go/mcp"
-	"github.com/mark3labs/mcp-go/server"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/time/rate"
 )
@@ -284,28 +282,6 @@ func (m *RateLimitMiddleware) Allow(ctx context.Context, sessionID, toolName str
 
 	m.logger.Debugf("Rate limit check passed for tool: %s", toolName)
 	return nil
-}
-
-// Middleware returns the tool handler middleware function
-func (m *RateLimitMiddleware) Middleware() server.ToolHandlerMiddleware {
-	return func(next server.ToolHandlerFunc) server.ToolHandlerFunc {
-		return func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			if err := m.Allow(ctx, getSessionIDFromContext(ctx), request.Params.Name); err != nil {
-				return nil, err
-			}
-			return next(ctx, request)
-		}
-	}
-}
-
-// getSessionIDFromContext extracts session ID from context
-// This is a helper function that tries to get session ID from the context
-func getSessionIDFromContext(ctx context.Context) string {
-	// Try to get session from context
-	if session := server.ClientSessionFromContext(ctx); session != nil {
-		return session.SessionID()
-	}
-	return ""
 }
 
 // DeleteSession removes the rate limiter for a session when it ends.

@@ -17,7 +17,7 @@ Add or update an HCPT test when correctness depends on:
 - Real API request and response behavior
 - Token permissions or product entitlements
 - Resource creation, updates, or deletion
-- Behavior shared by the default official server and legacy rollback path
+- Behavior that differs between stateful and stateless sessions
 
 A migration that preserves an existing tool contract can normally reuse that
 tool's existing HCPT coverage.
@@ -35,7 +35,6 @@ The test setup uses:
 | `TFE_USER_EMAIL` | Expected test email |
 | `TFE_ADDRESS` | Terraform Enterprise address; omit for HCP Terraform |
 | `ENABLE_TF_OPERATIONS` | Enables tests and tools for gated operations |
-| `TF_X_OFFICIAL_SDK_ENABLED` | Set to `false` only for the legacy rollback path |
 | `MCP_SESSION_MODE` | Set on the server when testing stateless sessions |
 
 Keep tokens out of source files, command arguments, logs, screenshots, and pull
@@ -78,15 +77,10 @@ Then run the narrowest relevant test:
 make test-hcpt RUN='^TestWorkspaceHappyPath$'
 ```
 
-The official server and stateful sessions are the defaults. To test stateless
+Stateful sessions are the default. To test stateless
 behavior, set `MCP_SESSION_MODE=stateless` when starting the server.
 
-To test the legacy rollback path, set
-`TF_X_OFFICIAL_SDK_ENABLED=false` for both the server and test process. The
-endpoint remains `/mcp`.
-
-CI runs the suite against the official server in stateful and stateless modes,
-and against the legacy server in stateful mode. See
+CI runs the suite in stateful and stateless modes. See
 [`.github/workflows/hcpt_test.yml`](../.github/workflows/hcpt_test.yml).
 
 Only set `ENABLE_TF_OPERATIONS=true` when testing operations that need the

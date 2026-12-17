@@ -137,7 +137,6 @@ automation and interaction capabilities for Infrastructure as Code (IaC) develop
 | `MCP_XFF_TRUSTED_HOPS` | Number of trusted proxy hops counted from the right of the `X-Forwarded-For` chain. Only used when `MCP_REMOTE_IP_METHOD=X-Forwarded-For` | `0` |
 | `MCP_PPROF_ADDR` | Address to serve Go pprof profiling endpoints on, like `127.0.0.1:6060`. Off when unset. See [Profiling](#profiling) | `""` (empty) |
 | `ENABLE_TF_OPERATIONS` | Enable tools that require explicit approval | `false` |
-| `TF_X_OFFICIAL_SDK_ENABLED` | Set to `false` to fall back to the legacy mark3labs server. Temporary, it will be removed in a future release. | unset (official go-sdk server) |
 | `OTEL_METRICS_ENABLED` | Enable tools and server metrics using otel | `false` |
 | `OTEL_METRICS_SERVICE_VERSION` | Version of the terraform-mcp-server sending metrics, which is used to set metric attributes. It also helps track metrics across different deployments | `latest` |
 | `OTEL_METRICS_SERVICE_NAME` | Identifies the source of the metrics (e.g., "terraform-mcp-server") | `terraform-mcp-server` |
@@ -812,8 +811,6 @@ Each tool call is sent with:
 
 Tool handlers never see the added arguments. Tool arguments, results and error messages, and the user's prompt, are never sent.
 
-Analytics cover the official go-sdk server, which is the default. The previous server (`TF_X_OFFICIAL_SDK_ENABLED=false`) sends nothing.
-
 ### Tool Filtering
 
 Control which tools are available using `--toolsets` (groups) or `--tools` (individual):
@@ -834,7 +831,7 @@ Search tools resolve a proposed source from explicit arguments first, then serve
 
 On a remote server, these environment variables are server-wide defaults shared by all users of that server. Explicit `terraform_org_name` and `workspace_name` arguments override the corresponding defaults for that request; they do not change the server configuration or other users' requests. `organization_name` is not accepted as a Search tool input alias.
 
-When either scope field is omitted, the Mark3Labs route returns a normal, non-error JSON result with `status` (`input_required`), `proposed_scope`, and `missing_inputs` before tool-handler client acquisition or scoped API access. The agent presents the complete proposal, obtains confirmation or corrections, and retries with explicit `terraform_org_name` and `workspace_name`. The official SDK route requests the same complete pair through `CallToolResult.InputRequests`. Both routes require explicit scope on the continued call and make no scoped API request while requesting input.
+When either scope field is omitted, the server requests the complete pair through `CallToolResult.InputRequests`. The agent presents the proposed scope, obtains confirmation or corrections, and retries with explicit `terraform_org_name` and `workspace_name`. No scoped API request is made while input is being requested.
 
 **Source confirmation and query execution approval:** Before provider discovery for a new query, the agent confirms the resolved source organization and workspace. Before calling `execute_search_query`, the agent separately summarizes that source and the query selections (provider, resource types, and filters, if any), explains that execution starts a query run without creating or modifying infrastructure, and waits for user approval. If the source or query selections change, approval must be obtained again. This is agent-driven guidance, not a server-enforced approval parameter or status; clients calling the tool directly are not blocked by an approval check.
 
@@ -1042,7 +1039,6 @@ terraform-mcp-server stdio
 | `make test` | Run all tests |
 | `make test-offline` | Run all tests with no internet access, like CI |
 | `make test-e2e` | Run end-to-end tests |
-| `make test-e2e-legacy` | Run end-to-end tests against the legacy rollback server |
 | `make docker-build` | Build Docker image |
 | `make run-http` | Run HTTP server locally |
 | `make docker-run-http` | Run HTTP server in Docker |

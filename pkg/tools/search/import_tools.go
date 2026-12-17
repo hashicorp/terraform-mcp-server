@@ -5,14 +5,8 @@ package search
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
-
-	"github.com/hashicorp/terraform-mcp-server/pkg/client"
-	"github.com/mark3labs/mcp-go/mcp"
-	"github.com/mark3labs/mcp-go/server"
-	log "github.com/sirupsen/logrus"
 )
 
 const PrepareImportDescription = `Read-only preparation for explicitly selected Search results; it does not read
@@ -96,64 +90,4 @@ func decodeImportArguments(raw any, target any) error {
 		return searchDiagnosticError(importArgumentsInvalidCode)
 	}
 	return nil
-}
-
-func PrepareImport(logger *log.Logger) server.ServerTool {
-	return server.ServerTool{Tool: mcp.NewTool("prepare_import", mcp.WithDescription(PrepareImportDescription),
-		mcp.WithTitleAnnotation("Prepare explicit Search import selection"), mcp.WithReadOnlyHintAnnotation(true), mcp.WithDestructiveHintAnnotation(false), mcp.WithOpenWorldHintAnnotation(true),
-		mcp.WithString(ScopeOrganizationInput, mcp.Description(ImportOrganizationDescription)), mcp.WithString(ScopeWorkspaceInput, mcp.Description(ImportWorkspaceDescription)), mcp.WithString("workspace_id", mcp.Description("Optional mismatch check only.")), mcp.WithString("query_run_id", mcp.Required()),
-		mcp.WithArray("selections", mcp.Required(), mcp.MinItems(1), mcp.Items(map[string]any{"type": "object", "required": []string{"query_result_marker", "managed_type"}, "properties": map[string]any{"query_result_marker": map[string]any{"type": "string"}, "managed_type": map[string]any{"type": "string"}}, "additionalProperties": false})),
-		mcp.WithObject("locked_providers", mcp.Required(), mcp.Description("Exact local .terraform.lock.hcl versions keyed by provider source. Public namespace/type shorthand is accepted; custom/private sources require hostname/namespace/type. Sources are canonicalized. Agent-reported, not server-attested.")),
-		mcp.WithSchemaAdditionalProperties(false), mcp.WithOutputSchema[PrepareImportResult]()),
-		Handler: func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			var input PrepareImportInput
-			if err := decodeImportArguments(request.GetRawArguments(), &input); err != nil {
-				return toolErrorf(logger, "prepare_import", "decoding prepare_import arguments: %v", err)
-			}
-			scope, interactionResult := resolveMark3LabsScope(ctx, ResolveImportScope(input.OrganizationName, input.WorkspaceName), ImportTargetScope)
-			if interactionResult != nil {
-				return interactionResult, nil
-			}
-			input.OrganizationName, input.WorkspaceName = scope.Organization.Value, scope.Workspace.Value
-			if err := ValidatePrepareImportInput(input); err != nil {
-				return toolErrorf(logger, "prepare_import", "validating prepare_import arguments: %v", err)
-			}
-			c, err := client.GetTfeClientFromContext(ctx, logger)
-			if err != nil {
-				return toolErrorf(logger, "prepare_import", "%v", TerraformClientUnavailableError(err))
-			}
-			result, text, err := PrepareImportToolOutput(ctx, c, input)
-			if err != nil {
-				return toolErrorf(logger, "prepare_import", "%v", err)
-			}
-			return mcp.NewToolResultStructured(result, text), nil
-		},
-	}
-}
-
-func VerifyImportPlan(logger *log.Logger) server.ServerTool {
-	return server.ServerTool{Tool: mcp.NewTool("verify_import_plan", mcp.WithDescription(VerifyImportPlanDescription),
-		mcp.WithTitleAnnotation("Inspect exact CLI speculative Run and Plan"), mcp.WithReadOnlyHintAnnotation(true), mcp.WithDestructiveHintAnnotation(false), mcp.WithOpenWorldHintAnnotation(true),
-		mcp.WithInputSchema[VerifyImportInput](), mcp.WithOutputSchema[VerifyImportResult]()),
-		Handler: func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			var input VerifyImportInput
-			if err := decodeImportArguments(request.GetRawArguments(), &input); err != nil {
-				return toolErrorf(logger, "verify_import_plan", "decoding verify_import_plan arguments: %v", err)
-			}
-			scope, interactionResult := resolveMark3LabsScope(ctx, ResolveImportScope(input.OrganizationName, input.WorkspaceName), ImportTargetScope)
-			if interactionResult != nil {
-				return interactionResult, nil
-			}
-			input.OrganizationName, input.WorkspaceName = scope.Organization.Value, scope.Workspace.Value
-			c, err := client.GetTfeClientFromContext(ctx, logger)
-			if err != nil {
-				return toolErrorf(logger, "verify_import_plan", "%v", TerraformClientUnavailableError(err))
-			}
-			result, text, err := VerifyImportPlanToolOutput(ctx, c, input)
-			if err != nil {
-				return toolErrorf(logger, "verify_import_plan", "%v", err)
-			}
-			return mcp.NewToolResultStructured(result, text), nil
-		},
-	}
 }

@@ -4,11 +4,8 @@
 package search
 
 import (
-	"context"
-	"encoding/json"
 	"testing"
 
-	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -90,114 +87,6 @@ func TestAcceptedSearchScope(t *testing.T) {
 
 	_, err = AcceptedSearchScope(map[string]any{ScopeOrganizationInput: "org"})
 	require.ErrorContains(t, err, ScopeWorkspaceInput)
-}
-
-func TestMark3LabsScopeReturnsCompletedInputRequest(t *testing.T) {
-	for _, test := range []struct {
-		name     string
-		role     SearchScopeRole
-		proposed SearchScope
-		missing  []string
-	}{
-		{
-			name:     "complete query defaults require explicit retry",
-			role:     QuerySourceScope,
-			proposed: SearchScope{SearchScopeValue{"default-org", "TF_CLOUD_ORGANIZATION"}, SearchScopeValue{"default-query", "TF_MCP_QUERY_WORKSPACE"}},
-			missing:  []string{},
-		},
-		{
-			name:     "partial import defaults identify missing workspace",
-			role:     ImportTargetScope,
-			proposed: SearchScope{Organization: SearchScopeValue{"default-org", "TF_CLOUD_ORGANIZATION"}},
-			missing:  []string{ScopeWorkspaceInput},
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			scope, result := resolveMark3LabsScope(context.Background(), test.proposed, test.role)
-			require.Equal(t, SearchScope{}, scope)
-			require.NotNil(t, result)
-			require.False(t, result.IsError)
-			text, ok := mcp.AsTextContent(result.Content[0])
-			require.True(t, ok)
-
-			var payload mark3LabsScopeInput
-			require.NoError(t, json.Unmarshal([]byte(text.Text), &payload))
-			assert.Equal(t, "input_required", payload.Status)
-			assert.Contains(t, payload.Message, string(test.role))
-			assert.Contains(t, payload.Message, "explicit terraform_org_name and workspace_name")
-			assert.Equal(t, test.proposed.Organization.Value, payload.ProposedScope.OrganizationName)
-			assert.Equal(t, test.proposed.Workspace.Value, payload.ProposedScope.WorkspaceName)
-			assert.Equal(t, test.missing, payload.MissingInputs)
-		})
-	}
-}
-
-func TestMark3LabsSearchToolsRequestScopeBeforeClientUse(t *testing.T) {
-	for _, name := range []string{"TF_CLOUD_ORGANIZATION", "TF_MCP_QUERY_WORKSPACE", "TF_WORKSPACE"} {
-		t.Setenv(name, "")
-	}
-	for _, tool := range []struct {
-		name    string
-		handler func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error)
-	}{
-		{name: "get_search_list_resource_schemas", handler: ProviderListSchemaList(silentLogger()).Handler},
-		{name: "execute_search_query", handler: ExecuteQuery(silentLogger()).Handler},
-	} {
-		t.Run(tool.name, func(t *testing.T) {
-			result, err := tool.handler(context.Background(), mcp.CallToolRequest{})
-			require.NoError(t, err)
-			require.False(t, result.IsError)
-			text, ok := mcp.AsTextContent(result.Content[0])
-			require.True(t, ok)
-			assert.Contains(t, text.Text, `"status":"input_required"`)
-			assert.Contains(t, text.Text, `"missing_inputs":["terraform_org_name","workspace_name"]`)
-		})
-	}
-}
-
-func TestMark3LabsProviderToolReturnsConfiguredProposalBeforeClientUse(t *testing.T) {
-	t.Setenv("TF_CLOUD_ORGANIZATION", "configured-org")
-	t.Setenv("TF_MCP_QUERY_WORKSPACE", "configured-query")
-	t.Setenv("TF_WORKSPACE", "fallback")
-
-	result, err := ProviderListSchemaList(silentLogger()).Handler(context.Background(), mcp.CallToolRequest{})
-	require.NoError(t, err)
-	require.False(t, result.IsError)
-	text, ok := mcp.AsTextContent(result.Content[0])
-	require.True(t, ok)
-
-	var payload mark3LabsScopeInput
-	require.NoError(t, json.Unmarshal([]byte(text.Text), &payload))
-	assert.Equal(t, "configured-org", payload.ProposedScope.OrganizationName)
-	assert.Equal(t, "configured-query", payload.ProposedScope.WorkspaceName)
-	assert.Empty(t, payload.MissingInputs)
-}
-
-func TestMark3LabsScopeRequestsConfirmationForResolvedOrganization(t *testing.T) {
-	proposed := SearchScope{SearchScopeValue{"configured-org", "TF_CLOUD_ORGANIZATION"}, SearchScopeValue{"workspace", "TF_WORKSPACE"}}
-
-	scope, result := resolveMark3LabsScope(context.Background(), proposed, QuerySourceScope)
-
-	require.Equal(t, SearchScope{}, scope)
-	require.NotNil(t, result)
-	require.False(t, result.IsError)
-	text, ok := mcp.AsTextContent(result.Content[0])
-	require.True(t, ok)
-	var payload mark3LabsScopeInput
-	require.NoError(t, json.Unmarshal([]byte(text.Text), &payload))
-	assert.Equal(t, "input_required", payload.Status)
-	assert.Equal(t, "configured-org", payload.ProposedScope.OrganizationName)
-	assert.Equal(t, "workspace", payload.ProposedScope.WorkspaceName)
-	assert.Empty(t, payload.MissingInputs)
-}
-
-func TestMark3LabsScopeResolvesExplicitOrganizationWithoutConfirmation(t *testing.T) {
-	explicit := SearchScope{SearchScopeValue{"explicit-org", "argument"}, SearchScopeValue{"workspace", "argument"}}
-
-	scope, result := resolveMark3LabsScope(context.Background(), explicit, QuerySourceScope)
-
-	require.Nil(t, result)
-	assert.Equal(t, explicit, scope)
 }
 
 func TestSearchScopeDescriptionsUseCanonicalOrganizationAndIndependentTargets(t *testing.T) {

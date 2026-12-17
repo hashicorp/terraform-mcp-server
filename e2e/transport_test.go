@@ -12,15 +12,13 @@ import (
 	"testing"
 	"time"
 
-	mcpofficial "github.com/hashicorp/terraform-mcp-server/pkg/mcp-official"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	officialSDKEnabledEnv = "TF_X_OFFICIAL_SDK_ENABLED"
-	serverName            = "terraform-mcp-server"
-	mcpEndpoint           = "/mcp"
+	serverName  = "terraform-mcp-server"
+	mcpEndpoint = "/mcp"
 )
 
 type e2eServerConfig struct {
@@ -28,24 +26,7 @@ type e2eServerConfig struct {
 	mcpPath    string
 }
 
-// officialSDKEnabled reports which server this run tests. The official go-sdk
-// server is the default, set TF_X_OFFICIAL_SDK_ENABLED=false to test the legacy
-// mark3labs fallback.
-func officialSDKEnabled() bool {
-	return mcpofficial.Enabled()
-}
-
-// sdkEnvArgs returns the docker flags that select the server. The official
-// server is the default, so no flag is passed for it.
-func sdkEnvArgs() []string {
-	if officialSDKEnabled() {
-		return nil
-	}
-	return []string{"-e", officialSDKEnabledEnv + "=false"}
-}
-
-// currentServerConfig returns the endpoint and server name for this run. Both
-// servers use the same ones.
+// currentServerConfig returns the endpoint and server name for this run.
 func currentServerConfig() e2eServerConfig {
 	return e2eServerConfig{serverName: serverName, mcpPath: mcpEndpoint}
 }
@@ -95,7 +76,6 @@ func stdioDockerCommand() *exec.Cmd {
 		"-e", "MCP_RATE_LIMIT_GLOBAL=50:100",
 		"-e", "MCP_RATE_LIMIT_SESSION=50:100",
 	}
-	args = append(args, sdkEnvArgs()...)
 	args = append(args, "terraform-mcp-server:test-e2e")
 	return exec.Command("docker", args...)
 }
@@ -137,7 +117,6 @@ func createHTTPClient(t *testing.T) (*mcp.ClientSession, func()) {
 	t.Log("Starting HTTP MCP server...")
 
 	port := getTestPort()
-	// Select the official endpoint when the SDK feature flag is enabled.
 	config := currentServerConfig()
 	baseURL := fmt.Sprintf("http://localhost:%s", port)
 	mcpURL := baseURL + config.mcpPath

@@ -12,66 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mark3labs/mcp-go/mcp"
-	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/time/rate"
 )
-
-func TestRateLimitMiddleware(t *testing.T) {
-	logger := log.New()
-	logger.SetLevel(log.ErrorLevel) // Reduce noise in tests
-
-	// Create a very restrictive rate limit for testing
-	config := RateLimitConfig{
-		GlobalLimit:     rate.Every(time.Second), // 1 request per second
-		GlobalBurst:     1,
-		PerSessionLimit: rate.Every(time.Second), // 1 request per second per session
-		PerSessionBurst: 1,
-	}
-
-	middleware := NewRateLimitMiddleware(config, logger)
-	
-	// Create a mock handler that always succeeds
-	mockHandler := func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		return &mcp.CallToolResult{
-			Content: []mcp.Content{
-				mcp.NewTextContent("success"),
-			},
-		}, nil
-	}
-
-	// Wrap the handler with rate limiting middleware
-	rateLimitedHandler := middleware.Middleware()(mockHandler)
-
-	// Create a test request
-	request := mcp.CallToolRequest{
-		Params: mcp.CallToolParams{
-			Name: "test_tool",
-		},
-	}
-
-	ctx := context.Background()
-
-	// First request should succeed
-	result, err := rateLimitedHandler(ctx, request)
-	if err != nil {
-		t.Fatalf("First request should succeed, got error: %v", err)
-	}
-	if result == nil {
-		t.Fatal("Expected result, got nil")
-	}
-
-	// Second request should be rate limited
-	_, err = rateLimitedHandler(ctx, request)
-	if err == nil {
-		t.Fatal("Second request should be rate limited")
-	}
-	if err.Error() != "rate limit exceeded: too many requests globally" {
-		t.Fatalf("Expected global rate limit error, got: %v", err)
-	}
-}
 
 func TestLoadRateLimitConfigFromEnv(t *testing.T) {
 	// Test default config
