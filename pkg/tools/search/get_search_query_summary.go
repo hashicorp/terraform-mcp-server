@@ -5,64 +5,9 @@ package search
 
 import (
 	"context"
-	"strings"
 
 	"github.com/hashicorp/go-tfe"
-	"github.com/hashicorp/terraform-mcp-server/pkg/client"
-	"github.com/mark3labs/mcp-go/mcp"
-	"github.com/mark3labs/mcp-go/server"
-	log "github.com/sirupsen/logrus"
 )
-
-// GetQuerySummary retrieves a completed query run's log and summarizes its results.
-func GetQuerySummary(logger *log.Logger) server.ServerTool {
-	return server.ServerTool{
-		Tool: mcp.NewTool("get_search_query_summary",
-			mcp.WithDescription(getQuerySummaryDescription),
-			mcp.WithTitleAnnotation("Get HCP Terraform query summary"),
-			mcp.WithOpenWorldHintAnnotation(true),
-			mcp.WithReadOnlyHintAnnotation(true),
-			mcp.WithDestructiveHintAnnotation(false),
-			mcp.WithString("query_run_id",
-				mcp.Required(),
-				mcp.Description("Finished QueryRun ID from execute_search_query or an existing authorized QueryRun."),
-			),
-			mcp.WithString("resource_type", mcp.Description("Optional exact Search list-resource type filter.")),
-			mcp.WithString("address", mcp.Description("Optional exact list block address filter.")),
-			mcp.WithString("name_contains", mcp.Description("Optional case-insensitive display-name substring.")),
-			mcp.WithOutputSchema[QueryDiscoverySummary](),
-		),
-		Handler: func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return getQuerySummaryHandler(ctx, request, logger)
-		},
-	}
-}
-
-func getQuerySummaryHandler(ctx context.Context, request mcp.CallToolRequest, logger *log.Logger) (*mcp.CallToolResult, error) {
-	queryRunID, err := request.RequireString("query_run_id")
-	if err != nil || strings.TrimSpace(queryRunID) == "" {
-		return toolErrorf(logger, "get_search_query_summary", "missing required input: query_run_id")
-	}
-
-	tfeClient, err := client.GetTfeClientFromContext(ctx, logger)
-	if err != nil {
-		return toolErrorf(logger, "get_search_query_summary", "failed to get Terraform client; check session configuration")
-	}
-	filter := QueryDiscoveryFilter{ResourceType: request.GetString("resource_type", ""), Address: request.GetString("address", ""), NameContains: request.GetString("name_contains", "")}
-	return getQuerySummaryWithClient(ctx, tfeClient, queryRunID, filter, logger)
-}
-
-func getQuerySummaryWithClient(ctx context.Context, tfeClient *tfe.Client, queryRunID string, filter QueryDiscoveryFilter, logger *log.Logger) (*mcp.CallToolResult, error) {
-	summary, err := ReadQueryDiscoverySummary(ctx, tfeClient, queryRunID, filter)
-	if err != nil {
-		return toolErrorf(logger, "get_search_query_summary", "query summary unavailable: %v", err)
-	}
-	text, err := FormatQueryDiscoverySummary(summary)
-	if err != nil {
-		return toolErrorf(logger, "get_search_query_summary", "query summary unavailable: %v", err)
-	}
-	return mcp.NewToolResultStructured(summary, text), nil
-}
 
 // ReadQuerySummary retains the plain-Go entry point for callers that used it
 // before V1. It now returns only bounded, provenance-checked

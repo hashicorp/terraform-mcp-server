@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-mcp-server/version"
-	"github.com/mark3labs/mcp-go/mcp"
 	log "github.com/sirupsen/logrus"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -93,9 +92,8 @@ func LoadMetricsConfigFromEnv(logger *log.Logger) MetricsConfig {
 	return config
 }
 
-// RecordToolCallByName is the common core of RecordToolCall,
-// shared by the mark3labs before/after-hook path and the go-sdk middleware
-// path (pkg/mcp-official/tools/middleware.Metrics).
+// RecordToolCallByName records a tool call's count and latency. It is called
+// by the go-sdk middleware (pkg/mcp-official/tools/middleware.Metrics).
 func RecordToolCallByName(ctx context.Context, startTime time.Time, toolErr bool, toolName string, config MetricsConfig, logger *log.Logger) {
 	if !config.Enabled || config.ToolCounter == nil {
 		logger.Debugf("Either metrics are not enabled or ToolCounter is NIL! Initialization failed.")
@@ -119,14 +117,6 @@ func RecordToolCallByName(ctx context.Context, startTime time.Time, toolErr bool
 	}
 }
 
-func RecordToolCall(ctx context.Context, startTime time.Time, toolErr bool, id any, message *mcp.CallToolRequest, config MetricsConfig, logger *log.Logger) {
-	logger.Infof("Recording tool call for tool: %s id: %v", message.Params.Name, id)
-	RecordToolCallByName(ctx, startTime, toolErr, message.Params.Name, config, logger)
-	if !toolErr {
-		RecordOrgToolCall(ctx, message.GetString(OrgNameArgument, ""), config, logger)
-	}
-}
-
 // OrgAttributeKey is the metric attribute that carries the Terraform organization name
 const OrgAttributeKey = "terraform.org.name"
 
@@ -134,7 +124,7 @@ const OrgAttributeKey = "terraform.org.name"
 // organization it targeted, so dashboards can count distinct organizations
 // (distinct values of the terraform.org.name attribute) using the server.
 //
-// It is shared by the mark3labs path (RecordToolCall) and the go-sdk path
+// It is called by the go-sdk middleware
 // (pkg/mcp-official/tools/middleware.Metrics). Callers must only invoke it for
 // calls that did not fail: failed calls include typos, unknown organizations
 // and organizations rejected by the allowlist, none of which are real usage

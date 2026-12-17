@@ -288,7 +288,7 @@ func initializeMCPSession(t *testing.T, mcpURL, origin, expectedServerName strin
 }
 
 // jsonFromBody returns the JSON payload of a response that is either plain
-// JSON (mark3labs) or a single SSE message with a "data:" line (go-sdk).
+// JSON or a single SSE message with a "data:" line.
 func jsonFromBody(body []byte) []byte {
 	for _, line := range bytes.Split(body, []byte("\n")) {
 		if data, ok := bytes.CutPrefix(line, []byte("data:")); ok {

@@ -14,7 +14,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/hashicorp/go-tfe"
-	"github.com/mark3labs/mcp-go/mcp"
 	log "github.com/sirupsen/logrus"
 	"github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
@@ -190,28 +189,6 @@ func TestRateLimitLogsSecurityEvent(t *testing.T) {
 	assert.Equal(t, "req-rl", events[0]["request_id"])
 	assert.Equal(t, "global rate limit exceeded", events[0]["reason"])
 	assert.NotContains(t, events[0], "session_id", "session ids shouldn't end up in secops logs")
-}
-
-func TestLegacyToolAllowlistLogsSecurityEvent(t *testing.T) {
-	logger, hook := securityTestLogger()
-	handler := OrganizationAllowlistToolMiddleware([]string{"acme"}, logger)(func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		return mcp.NewToolResultText("ok"), nil
-	})
-	request := mcp.CallToolRequest{Params: mcp.CallToolParams{
-		Name:      "list_workspaces",
-		Arguments: map[string]any{OrgNameArgument: "Other-Org"},
-	}}
-
-	result, err := handler(WithRequestID(context.Background(), "req-legacy"), request)
-	require.NoError(t, err)
-	require.True(t, result.IsError)
-
-	events := securityEvents(hook)
-	require.Len(t, events, 1)
-	assert.Equal(t, SecurityEventOrganizationNotAllowed, events[0]["event"])
-	assert.Equal(t, "list_workspaces", events[0]["tool"])
-	assert.Equal(t, "other-org", events[0]["organization"])
-	assert.Equal(t, "req-legacy", events[0]["request_id"])
 }
 
 func TestOversizedFieldsAreTruncated(t *testing.T) {

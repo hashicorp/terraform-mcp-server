@@ -50,11 +50,8 @@ func TestListStacks(t *testing.T) {
 		require.NotEmpty(t, resultText, "list_stacks should return a non-empty response")
 
 		assert.NotEqual(t, 0, int(gjson.Get(resultText, "items.#").Int()), "list_stacks should return at least one stack")
-		assert.NotEmpty(t, gjson.Get(resultText, pick("items.0.ID", "items.0.id")).String(), "each stack item should contain an ID")
+		assert.NotEmpty(t, gjson.Get(resultText, "items.0.id").String(), "each stack item should contain an ID")
 		assert.NotEmpty(t, gjson.Get(resultText, "items.0.name").String(), "each stack item should contain a name")
-		if !officialEndpoint() {
-			assert.True(t, gjson.Get(resultText, "items.0.description").Exists(), "each stack item should contain a description field")
-		}
 	})
 
 	t.Run("filter by search_query matching the stack name", func(t *testing.T) {
@@ -75,7 +72,7 @@ func TestListStacks(t *testing.T) {
 
 		require.False(t, result.IsError, "list_stacks with a valid project_id should not return an error")
 		assert.Equal(t, 1, int(gjson.Get(resultText, "items.#").Int()), "project_id filter should return exactly the one stack in the project")
-		assert.Equal(t, stack.ID, gjson.Get(resultText, pick("items.0.ID", "items.0.id")).String(), "filtered result should reference the created stack ID")
+		assert.Equal(t, stack.ID, gjson.Get(resultText, "items.0.id").String(), "filtered result should reference the created stack ID")
 	})
 
 	t.Run("search_query with no match", func(t *testing.T) {
@@ -84,14 +81,9 @@ func TestListStacks(t *testing.T) {
 			"search_query":       "zzz-no-stack-will-ever-match-this-query-xyz",
 		})
 
-		// mark3labs errors on an empty list, the official sdk returns an empty
-		// items array since no results isn't a failure
-		if officialEndpoint() {
-			require.False(t, result.IsError, "list_stacks with no matches should not return an error")
-			assert.Equal(t, int64(0), gjson.Get(resultText, "items.#").Int(), "list_stacks with no matches should return no items")
-		} else {
-			assert.True(t, result.IsError, "list_stacks with a non-matching search_query should return an error")
-		}
+		// no results isn't a failure, the server returns an empty items array
+		require.False(t, result.IsError, "list_stacks with no matches should not return an error")
+		assert.Equal(t, int64(0), gjson.Get(resultText, "items.#").Int(), "list_stacks with no matches should return no items")
 	})
 
 	t.Run("non-existent org returns an error", func(t *testing.T) {
@@ -137,12 +129,9 @@ func TestGetStackDetails(t *testing.T) {
 		require.False(t, result.IsError, "get_stack_details should not return an error")
 		require.NotEmpty(t, resultText, "get_stack_details should return a non-empty response")
 
-		assert.Equal(t, stack.ID, gjson.Get(resultText, idPath()).String(), "response should echo back the requested stack ID")
-		assert.Equal(t, stackName, gjson.Get(resultText, attr("name")).String(), "response should contain the stack name")
-		if !officialEndpoint() {
-			assert.True(t, gjson.Get(resultText, attr("description")).Exists(), "response should contain the description field")
-		}
-		assert.True(t, gjson.Get(resultText, attr("created_at")).Exists(), "response should contain the created-at field")
+		assert.Equal(t, stack.ID, gjson.Get(resultText, "id").String(), "response should echo back the requested stack ID")
+		assert.Equal(t, stackName, gjson.Get(resultText, "name").String(), "response should contain the stack name")
+		assert.True(t, gjson.Get(resultText, "created_at").Exists(), "response should contain the created-at field")
 	})
 
 	t.Run("returns an error for a non-existent stack_id", func(t *testing.T) {

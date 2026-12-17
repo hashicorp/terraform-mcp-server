@@ -1,7 +1,7 @@
 // Copyright IBM Corp. 2025, 2026
 // SPDX-License-Identifier: MPL-2.0
 
-package mcpmark3labs
+package mcpofficial
 
 import (
 	"compress/gzip"
@@ -150,8 +150,7 @@ func TestPosthogStatelessHTTP(t *testing.T) {
 	analytics := mcpanalytics.Start(logger)
 	require.NotNil(t, analytics)
 
-	handler := getOfficialStreamableServer(
-		context.Background(),
+	handler := newStreamableHandler(
 		0,
 		true, // stateless
 		client.CORSConfig{Mode: "disabled"},

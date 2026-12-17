@@ -27,8 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Resources are registered regardless of which toolsets are enabled, same as
-// the mark3labs server.
+// Resources are registered regardless of which toolsets are enabled.
 func TestNewServerRegistersResources(t *testing.T) {
 	svr := NewServer("test", "", 0, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		toolsets.NewToolsetFilter([]string{toolsets.Registry}))

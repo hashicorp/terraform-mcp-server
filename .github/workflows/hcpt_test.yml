@@ -24,17 +24,10 @@ jobs:
         include:
           # Official SDK, stateful
           - sdk: official
-            official_enabled: ""
 
           # Official SDK, stateless
           - sdk: official
-            official_enabled: ""
             session_mode: stateless
-
-          # Legacy rollback path, stateful
-          - sdk: mark3labs
-            official_enabled: "false"
-
 
     steps:
       - name: Check out code
@@ -52,7 +45,6 @@ jobs:
       - name: Start server
         env:
           ENABLE_TF_OPERATIONS: true
-          TF_X_OFFICIAL_SDK_ENABLED: ${{ matrix.official_enabled }}
           MCP_SESSION_MODE: ${{ matrix.session_mode }}
         run: |
           nohup ./bin/terraform-mcp-server streamable-http --transport-host 0.0.0.0 --transport-port 8080 2>&1 &
@@ -60,7 +52,6 @@ jobs:
       - name: Run tests against HCPT
         env:
           TF_MCP_ENDPOINT: http://localhost:8080/mcp
-          TF_X_OFFICIAL_SDK_ENABLED: ${{ matrix.official_enabled }}
           TFE_TOKEN: ${{ secrets.TFE_TOKEN_TESTING }}
           TFE_ORG_NAME: ${{ vars.TEST_TF_ORG_NAME }}
           TFE_USERNAME: ${{ vars.TEST_TF_USERNAME }}

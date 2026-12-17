@@ -112,8 +112,6 @@ func TestPrivateRegistryModules(t *testing.T) {
 
 		directModule := modules.Items[0]
 		expectedModuleAddress := strings.Join([]string{directModule.Namespace, directModule.Name, directModule.Provider}, "/")
-		// The legacy endpoint returns prose while the official endpoint returns JSON,
-		// so assert on text shared by both until the legacy endpoint is retired.
 		assert.Contains(t, resultText, expectedModuleAddress)
 	})
 
@@ -221,8 +219,6 @@ func TestPrivateRegistryProviders(t *testing.T) {
 		directProvider := providers.Items[0]
 		expectedProviderAddress := strings.Join([]string{directProvider.Namespace, directProvider.Name}, "/")
 
-		// The legacy endpoint returns prose while the official endpoint returns JSON,
-		// so assert on text shared by both until the legacy endpoint is retired.
 		assert.Contains(t, resultText, expectedProviderAddress)
 		assert.Contains(t, resultText, directProvider.ID)
 	})

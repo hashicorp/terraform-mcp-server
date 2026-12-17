@@ -5,11 +5,9 @@ package client
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"sync"
 
-	"github.com/mark3labs/mcp-go/server"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -36,15 +34,6 @@ func GetHttpClient(sessionId string) *http.Client {
 // DeleteHttpClient removes the HTTP client for the given session
 func DeleteHttpClient(sessionId string) {
 	activeHttpClients.Delete(sessionId)
-}
-
-// GetHttpClientFromContext extracts HTTP client from the MCP context
-func GetHttpClientFromContext(ctx context.Context, logger *log.Logger) (*http.Client, error) {
-	session := server.ClientSessionFromContext(ctx)
-	if session == nil {
-		return nil, fmt.Errorf("no active session")
-	}
-	return GetHttpClientForSession(ctx, session.SessionID(), logger), nil
 }
 
 // GetHttpClientForSession adds the same stateless (empty sessionID) check and builds without caching a fresh client, instead of every

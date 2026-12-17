@@ -18,12 +18,8 @@ import (
 // NOTE: Temporarily keep TestOfficialHTTPServer while /mcp/official exists
 
 // TestOfficialHTTPServer verifies the server name and tools exposed by the
-// official SDK endpoint when the feature flag is enabled.
+// default endpoint.
 func TestDefaultHTTPServer(t *testing.T) {
-	if !officialSDKEnabled() {
-		t.Skipf("%s is false, the legacy server is under test", officialSDKEnabledEnv)
-	}
-
 	port := "8084"
 	baseURL := fmt.Sprintf("http://localhost:%s", port)
 
