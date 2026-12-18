@@ -58,7 +58,7 @@ The server is configured through the `mcpServer` values, which map to the server
 | `mcpServer.allowedOrigins` | Comma-separated CORS allowed origins. Empty with strict mode rejects all cross-origin requests. | `""` |
 | `mcpServer.corsMode` | CORS mode: `strict`, `development`, or `disabled` | `strict` |
 | `mcpServer.allowedOrganizations` | Restrict tool calls to these Terraform organizations. Empty allows any organization the token can reach. | `[]` |
-| `mcpServer.sessionMode` | `stateful` or `stateless`. Use `stateless` when running multiple replicas behind a load balancer without session affinity. | `stateful` |
+| `mcpServer.sessionMode` | `stateful` or `stateless`. Use `stateless` when running multiple replicas behind a load balancer without session affinity, and set `mcpServer.remoteIpMethod` or `mcpServer.requireToken` with it. | `stateful` |
 | `mcpServer.enableTfOperations` | Enables the destructive tools (`delete_team`, `force_unlock_workspace`, and similar). | `false` |
 | `mcpServer.redirectRootURL` | Where to redirect a browser that hits `/`. Defaults to the Terraform MCP docs page when unset. | `""` |
 | `mcpServer.tls.certFile` | Path to a TLS certificate inside the container. Mount it with `volumes` and `volumeMounts`. | `""` |
@@ -66,6 +66,12 @@ The server is configured through the `mcpServer` values, which map to the server
 | `mcpServer.logLevel` | Log level | `info` |
 | `mcpServer.logFormat` | Log format: `text` or `json` | `json` |
 | `mcpServer.heartbeatInterval` | Heartbeat interval for streamable-http; `0` disables | `"0"` |
+| `mcpServer.remoteIpMethod` | Where the client IP comes from: `RemoteAddr`, `X-Real-IP` or `X-Forwarded-For`. Used for security logs and the per-client rate limit in stateless mode. Behind a load balancer use `X-Forwarded-For` with `mcpServer.xffTrustedHops`, otherwise every client shares the load balancer's IP and one rate limit. | `""` (`RemoteAddr`) |
+| `mcpServer.xffTrustedHops` | Trusted proxy hops counted from the right of `X-Forwarded-For`, usually `1` for a single load balancer. Required with `X-Forwarded-For`, the server ignores the header without it. | `""` (`0`) |
+| `mcpServer.requireToken` | Reject requests without a valid HCP Terraform token with a `401`. In stateless mode the per-client rate limit then keys on the token instead of the IP. | `false` |
+| `mcpServer.rateLimit.global` | Rate limit for the whole server, as `rps:burst` | `""` (`10:20`) |
+| `mcpServer.rateLimit.session` | Rate limit per session, or per client in stateless mode, as `rps:burst` | `""` (`5:10`) |
+| `extraEnv` | More env vars for the server container, for settings without a chart value. Same format as a container's `env` list. Don't repeat a variable the chart already sets. | `[]` |
 
 ### TLS
 
@@ -130,4 +136,5 @@ See [MCP analytics](../../README.md#mcp-analytics) for what is sent.
 - **CORS defaults to strict.** With no `allowedOrigins` set, all cross-origin requests are rejected. Set `mcpServer.allowedOrigins` to your client origin(s).
 - **The Terraform address is server-side only.** Clients cannot override `TFE_ADDRESS` via header or query parameter in streamable-http mode; it is fixed by `mcpServer.tfeAddress`.
 - **Use TLS.** Either terminate at an ingress or configure `mcpServer.tls` so the server serves TLS itself. Terraform tokens are sent in request headers and must not traverse plaintext connections.
+- **Stateless behind a load balancer needs the real client IP.** The per-client rate limit keys on the client IP unless `mcpServer.requireToken` is on. Without `mcpServer.remoteIpMethod: X-Forwarded-For` and `mcpServer.xffTrustedHops` (usually `1`), every client has the load balancer's IP and they all share one limit.
 - **Destructive tools are off by default.** `mcpServer.enableTfOperations` gates the tools that delete or force-unlock Terraform resources. Leave it `false` unless you specifically want those available.

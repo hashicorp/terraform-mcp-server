@@ -86,6 +86,36 @@ spec:
             - name: MCP_TLS_KEY_FILE
               value: {{ .Values.mcpServer.tls.keyFile | quote }}
             {{- end }}
+            {{- with .Values.mcpServer.remoteIpMethod }}
+            {{- if not (has . (list "RemoteAddr" "X-Real-IP" "X-Forwarded-For")) }}
+            {{- fail (printf "mcpServer.remoteIpMethod must be RemoteAddr, X-Real-IP or X-Forwarded-For, got %q" .) }}
+            {{- end }}
+            {{- if and (eq . "X-Forwarded-For") (not $.Values.mcpServer.xffTrustedHops) }}
+            {{- fail "mcpServer.remoteIpMethod X-Forwarded-For needs mcpServer.xffTrustedHops too (usually 1), the server ignores X-Forwarded-For without it" }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.mcpServer.remoteIpMethod }}
+            - name: MCP_REMOTE_IP_METHOD
+              value: {{ .Values.mcpServer.remoteIpMethod | quote }}
+            {{- end }}
+            {{- if .Values.mcpServer.xffTrustedHops }}
+            - name: MCP_XFF_TRUSTED_HOPS
+              value: {{ .Values.mcpServer.xffTrustedHops | quote }}
+            {{- end }}
+            {{- if .Values.mcpServer.requireToken }}
+            - name: MCP_REQUIRE_TOKEN
+              value: "true"
+            {{- end }}
+            {{- with .Values.mcpServer.rateLimit }}
+            {{- if .global }}
+            - name: MCP_RATE_LIMIT_GLOBAL
+              value: {{ .global | quote }}
+            {{- end }}
+            {{- if .session }}
+            - name: MCP_RATE_LIMIT_SESSION
+              value: {{ .session | quote }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.otel.enabled }}
             - name: OTEL_METRICS_ENABLED
               value: "true"
@@ -124,6 +154,9 @@ spec:
               value: {{ .environment | quote }}
             {{- end }}
             {{- end }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
             {{- end }}
           ports:
             - name: http

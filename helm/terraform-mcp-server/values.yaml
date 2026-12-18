@@ -83,7 +83,8 @@ volumeMounts: []
 # Maps to the server's environment variables.
 mcpServer:
   # stateful or stateless. stateless is useful with multiple replicas behind a
-  # load balancer that doesn't do session affinity.
+  # load balancer that doesn't do session affinity. with stateless behind a load
+  # balancer, set remoteIpMethod or requireToken too, see below.
   sessionMode: "stateful"
   # "0" disables it.
   heartbeatInterval: "0"
@@ -109,6 +110,30 @@ mcpServer:
   tls:
     certFile: ""
     keyFile: ""
+  # where to get the client ip from, RemoteAddr, X-Real-IP or X-Forwarded-For.
+  # used for security logs and the stateless rate limit. behind a load balancer
+  # use X-Forwarded-For with xffTrustedHops, or every client shares the lb's ip
+  # and one rate limit. empty uses RemoteAddr.
+  remoteIpMethod: ""
+  # how many proxies to trust from the right of X-Forwarded-For, usually 1 for
+  # one load balancer. needed with X-Forwarded-For, the server ignores the
+  # header without it.
+  xffTrustedHops: ""
+  # 401 any request without a valid hcp terraform token. in stateless mode the
+  # rate limit also keys on the token instead of the ip.
+  requireToken: false
+  rateLimit:
+    # rps:burst for the whole server. empty uses 10:20.
+    global: ""
+    # rps:burst per session, or per client in stateless mode. empty uses 5:10.
+    session: ""
+
+# extra env vars for the server, for settings the chart doesn't have a value
+# for yet. same format as a container's env list. don't repeat one the chart
+# already sets. e.g.
+#   - name: MCP_TOOL_CALL_TIMEOUT
+#     value: "45s"
+extraEnv: []
 
 otel:
   enabled: false
