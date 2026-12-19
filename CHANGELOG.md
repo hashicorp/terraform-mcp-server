@@ -18,6 +18,7 @@ IMPROVEMENTS
 
 FIXES
 
+* `search_modules` escapes the query as a query value, so a search with `&` or `=` no longer adds or overrides registry request parameters.
 * On the official server, `create_no_code_workspace` now reads module inputs through the supported `go-tfe` no-code variables API instead of a hand-built private registry URL. Sensitive inputs are skipped when Terraform can provide them through defaults or global variables. Required sensitive inputs are rejected to comply with the MCP [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#user-interaction-model) elicitation spec security and safety guidelines. [691](https://github.com/hashicorp/terraform-mcp-server/pull/691)
 
 # 1.5.0
