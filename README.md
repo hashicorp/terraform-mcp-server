@@ -792,6 +792,12 @@ Second, the MCP server records custom tool metrics around tool execution using M
 4. mcp_client_type_total
 5. mcp_org_tool_calls_total
 
+The HCP Terraform / TFE circuit breaker also records, labeled with `server.address`:
+
+1. mcp_tfe_breaker_state_changes_total, by `state` (`open`, `half_open`, `closed`) and `reason` (`failures_in_a_row`, `service_unavailable`, `check_failed`, `cooldown_over`, `check_passed`)
+2. mcp_tfe_breaker_rejected_total, calls that failed right away because the breaker was open
+3. mcp_tfe_breaker_open, `1` while the breaker is open or half open and `0` when it's closed
+
 ## MCP analytics
 
 The server can send analytics about its tool calls to a [PostHog](https://posthog.com/docs/mcp-analytics) project you own. It is off unless you set `MCP_POSTHOG_PROJECT_TOKEN`, and nothing goes to HashiCorp or PostHog without it.
