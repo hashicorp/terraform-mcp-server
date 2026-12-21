@@ -47,6 +47,45 @@ func (c *queryStatusWaitContext) Done() <-chan struct{} {
 	return c.Context.Done()
 }
 
+func TestFormatQueryStatusTerminalAndNonterminal(t *testing.T) {
+	t.Run("terminal has no retry hint", func(t *testing.T) {
+		server := queryStatusTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			writeQueryStatusResponse(w, tfe.QueryRunFinished)
+		})
+		ctx := context.Background()
+		response, err := waitForQueryStatus(ctx, ctx, queryStatusTFEClient(t, server), "qry-test", time.Millisecond, nil)
+		require.NoError(t, err)
+		assert.Equal(t, "qry-test", response.ID)
+		assert.True(t, response.Terminal)
+		assert.Zero(t, response.RetryAfterSeconds)
+
+		text, err := FormatQueryStatus(response)
+		require.NoError(t, err)
+		assert.Contains(t, text, "get_search_query_summary")
+		assert.Contains(t, text, `"query_run_id":"qry-test"`)
+		assert.Contains(t, text, `"terminal":true`)
+		assert.NotContains(t, text, `"retry_after_seconds"`)
+	})
+
+	t.Run("nonterminal asks the caller to poll again", func(t *testing.T) {
+		server := queryStatusTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			writeQueryStatusResponse(w, tfe.QueryRunRunning)
+		})
+		pollCtx, cancel := context.WithTimeoutCause(context.Background(), 10*time.Millisecond, errQueryStatusWaitBudgetExceeded)
+		defer cancel()
+		response, err := waitForQueryStatus(context.Background(), pollCtx, queryStatusTFEClient(t, server), "qry-test", time.Second, nil)
+		require.NoError(t, err)
+		assert.False(t, response.Terminal)
+		assert.Equal(t, 5, response.RetryAfterSeconds)
+
+		text, err := FormatQueryStatus(response)
+		require.NoError(t, err)
+		assert.Contains(t, text, "get_search_query_status again with the same query_run_id after 5 seconds")
+		assert.Contains(t, text, `"query_run_id":"qry-test"`)
+		assert.Contains(t, text, `"retry_after_seconds":5`)
+	})
+}
+
 func TestWaitForQueryStatusPollsUntilFinished(t *testing.T) {
 	var reads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

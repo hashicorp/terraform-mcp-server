@@ -321,3 +321,165 @@ func TestSplitKey(t *testing.T) {
 		})
 	}
 }
+
+// Ported from the removed mark3labs wrapper tests; they now call the shared
+// ...Text functions that the official tools use.
+
+func TestListSupportedProviders_ReturnsList(t *testing.T) {
+	providers := []providerEntry{
+		{Namespace: "hashicorp", Name: "aws", Version: "5.0.0"},
+		{Namespace: "hashicorp", Name: "google", Version: "4.0.0"},
+	}
+	s := newProviderListServer(providers, nil)
+	defer s.server.Close()
+
+	text, err := listSupportedProvidersText(context.Background(), newProviderListTFEClient(t, s.server), "")
+	require.NoError(t, err)
+	var out map[string]any
+	require.NoError(t, json.Unmarshal([]byte(text), &out))
+
+	supported := out["supported_providers"].([]any)
+	assert.Len(t, supported, 2)
+	assert.Equal(t, "hashicorp", supported[0].(map[string]any)["namespace"])
+	assert.Equal(t, "aws", supported[0].(map[string]any)["name"])
+}
+
+func TestListSupportedProviders_EmptyList(t *testing.T) {
+	s := newProviderListServer(nil, nil)
+	defer s.server.Close()
+
+	_, err := listSupportedProvidersText(context.Background(), newProviderListTFEClient(t, s.server), "")
+	// Empty list is an error
+	require.Error(t, err)
+}
+
+func TestListSupportedProviders_PreservesAPIErrorDetails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.api+json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte(`{"errors":[{"status":"422","title":"Invalid organization","detail":"Organization is not enabled for search"}]}`))
+	}))
+	defer srv.Close()
+
+	_, err := listSupportedProvidersText(context.Background(), newProviderListTFEClient(t, srv), "test-org")
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Invalid organization")
+	assert.Contains(t, err.Error(), "Organization is not enabled for search")
+}
+
+func TestListSupportedProviders_WithOrgFilter(t *testing.T) {
+	var capturedOrg string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedOrg = r.URL.Query().Get("filter[organization][name]")
+		w.Header().Set("Content-Type", "application/vnd.api+json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []any{
+				map[string]any{
+					"id":   "hashicorp/aws/5.0.0",
+					"type": "provider-versions",
+					"attributes": map[string]any{
+						"namespace": "hashicorp",
+						"name":      "aws",
+						"version":   "5.0.0",
+					},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	_, err := listSupportedProvidersText(context.Background(), newProviderListTFEClient(t, srv), "example org&group=test")
+	require.NoError(t, err)
+	assert.Equal(t, "example org&group=test", capturedOrg)
+}
+
+func TestFetchProviderSchema_Success(t *testing.T) {
+	schema := json.RawMessage(`{"aws_instance":{"block":{"attributes":{"id":{"type":"string"}}}}}`)
+	schemas := map[string]json.RawMessage{
+		"hashicorp/aws/5.0.0": schema,
+	}
+	s := newProviderListServer(nil, schemas)
+	defer s.server.Close()
+
+	text, err := fetchProviderSchemaText(context.Background(), newProviderListTFEClient(t, s.server), "", "hashicorp", "aws", "5.0.0")
+	require.NoError(t, err)
+	var out map[string]any
+	require.NoError(t, json.Unmarshal([]byte(text), &out))
+	assert.Equal(t, "hashicorp", out["namespace"])
+	assert.Equal(t, "aws", out["name"])
+	assert.Equal(t, "5.0.0", out["version"])
+	assert.NotNil(t, out["list_resource_schemas"])
+	assert.Contains(t, out["note"].(string), "generate_search_query_configuration")
+	assert.Contains(t, out["note"].(string), "exact resource type keys")
+}
+
+func TestFetchProviderSchema_NotInCatalog(t *testing.T) {
+	s := newProviderListServer(nil, map[string]json.RawMessage{})
+	defer s.server.Close()
+
+	_, err := fetchProviderSchemaText(context.Background(), newProviderListTFEClient(t, s.server), "", "hashicorp", "aws", "5.0.0")
+	require.Error(t, err)
+}
+
+func TestFetchProviderSchema_PreservesAPIErrorDetails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.api+json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"errors":[{"status":"400","title":"Invalid provider version","detail":"The requested version has no search schema"}]}`))
+	}))
+	defer srv.Close()
+
+	_, err := fetchProviderSchemaText(context.Background(), newProviderListTFEClient(t, srv), "test-org", "hashicorp", "aws", "5.0.0")
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Invalid provider version")
+	assert.Contains(t, err.Error(), "The requested version has no search schema")
+}
+
+func TestFetchProviderSchema_NilListResourceSchemas(t *testing.T) {
+	// Provider exists but has null list_resource_schemas
+	schemas := map[string]json.RawMessage{
+		"hashicorp/aws/5.0.0": nil,
+	}
+	s := newProviderListServer(nil, schemas)
+	defer s.server.Close()
+
+	_, err := fetchProviderSchemaText(context.Background(), newProviderListTFEClient(t, s.server), "", "hashicorp", "aws", "5.0.0")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no list_resource_schemas")
+}
+
+func TestFetchProviderSchema_WithOrgFilter(t *testing.T) {
+	var capturedOrg string
+	var capturedPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedOrg = r.URL.Query().Get("filter[organization][name]")
+		capturedPath = r.URL.EscapedPath()
+		w.Header().Set("Content-Type", "application/vnd.api+json")
+		schema := json.RawMessage(`{"aws_instance":{}}`)
+		type attrs struct {
+			Namespace           string          `json:"namespace"`
+			Name                string          `json:"name"`
+			Version             string          `json:"version"`
+			ListResourceSchemas json.RawMessage `json:"list-resource-schemas"`
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"id":   "hashicorp/aws/5.0.0",
+				"type": "provider-versions",
+				"attributes": attrs{
+					Namespace:           "hashicorp",
+					Name:                "aws",
+					Version:             "5.0.0",
+					ListResourceSchemas: schema,
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	_, _ = fetchProviderSchemaText(context.Background(), newProviderListTFEClient(t, srv), "example org&group=test", "example/namespace", "test provider", "1.0/test")
+	assert.Equal(t, "example org&group=test", capturedOrg)
+	assert.Equal(t, "/api/v2/search/provider-versions/example%2Fnamespace/test%20provider/1.0%2Ftest", capturedPath)
+}
