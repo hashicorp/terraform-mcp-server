@@ -93,8 +93,8 @@ gate. The server and test process must use the same setting.
 - Check entitlements and skip with a clear reason when unavailable.
 - Verify mutations through the API when the MCP result alone is insufficient.
 - Keep polling bounded by a timeout.
-- Confirm that compatibility-sensitive changes pass against both server
-  implementations.
+- Confirm that compatibility-sensitive changes pass in both stateful and
+  stateless modes.
 
 If you cannot run an applicable HCPT test, say so in the pull request and name
 the exact command maintainers should run.
