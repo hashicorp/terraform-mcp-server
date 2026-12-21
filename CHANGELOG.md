@@ -2,7 +2,7 @@
 
 BREAKING CHANGES
 
-* The server now runs on the official MCP Go SDK by default, for both stdio and streamable HTTP. Tool responses that used a JSON:API envelope are now flat JSON, and hand-written HTTP clients must send `Accept: application/json, text/event-stream`. [582](https://github.com/hashicorp/terraform-mcp-server/pull/582)
+* The server now runs on the official MCP Go SDK by default, for both stdio and streamable HTTP. Tool responses that used a JSON:API envelope are now flat JSON, with the exception of `get_plan_details` and `get_apply_details`, which still return JSON:API envelopes. Hand-written HTTP clients must send `Accept: application/json, text/event-stream`. [582](https://github.com/hashicorp/terraform-mcp-server/pull/582)
 
 * Removed the legacy `mark3labs/mcp-go` server and the `TF_X_OFFICIAL_SDK_ENABLED` environment variable. Setting it to `false` no longer falls back to the previous server, and the variable is ignored. The `/mcp/official` path still works as an alias of `/mcp`. [TFECO-13109](https://hashicorp.atlassian.net/browse/TFECO-13109)
 
