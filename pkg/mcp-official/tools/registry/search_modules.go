@@ -97,12 +97,7 @@ func searchModules(ctx context.Context, request *mcp.CallToolRequest, input Sear
 }
 
 func sendSearchModulesCall(ctx context.Context, httpClient *http.Client, moduleQuery string, currentOffset int, logger *log.Logger) ([]byte, error) {
-	uri := "modules"
-	if moduleQuery != "" {
-		uri = fmt.Sprintf("%s/search?q='%s'&offset=%v", uri, url.PathEscape(moduleQuery), currentOffset)
-	} else {
-		uri = fmt.Sprintf("%s?offset=%v", uri, currentOffset)
-	}
+	uri := searchModulesURI(moduleQuery, currentOffset)
 
 	response, err := registryapi.SendRegistryCall(ctx, httpClient, http.MethodGet, uri, logger)
 	if err != nil {
@@ -145,4 +140,13 @@ func unmarshalTerraformModules(response []byte, moduleQuery string) (string, err
 	}
 
 	return builder.String(), nil
+}
+
+// searchModulesURI builds the registry path for a module search. The query is
+// escaped as a query value so that characters like & and = stay inside q.
+func searchModulesURI(moduleQuery string, currentOffset int) string {
+	if moduleQuery == "" {
+		return fmt.Sprintf("modules?offset=%v", currentOffset)
+	}
+	return fmt.Sprintf("modules/search?q='%s'&offset=%v", url.QueryEscape(moduleQuery), currentOffset)
 }

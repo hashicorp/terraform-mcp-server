@@ -4,6 +4,7 @@
 package tools
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 
@@ -103,4 +104,32 @@ func TestUnmarshalTerraformModules(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "unmarshalling modules")
 	})
+}
+
+func TestSearchModulesURI(t *testing.T) {
+	tests := []struct {
+		query  string
+		q      string
+		offset string
+	}{
+		{query: "vpc", q: "'vpc'", offset: "0"},
+		{query: "aws vpc", q: "'aws vpc'", offset: "0"},
+		{query: "vpc&offset=50", q: "'vpc&offset=50'", offset: "0"},
+		{query: "a=b&verified=true", q: "'a=b&verified=true'", offset: "0"},
+		{query: "x#y", q: "'x#y'", offset: "0"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			u, err := url.Parse("https://registry.example/v1/" + searchModulesURI(tt.query, 0))
+			require.NoError(t, err)
+			assert.Equal(t, "/v1/modules/search", u.Path)
+			values := u.Query()
+			assert.Equal(t, []string{tt.q}, values["q"])
+			assert.Equal(t, []string{tt.offset}, values["offset"])
+			assert.Len(t, values, 2)
+		})
+	}
+
+	assert.Equal(t, "modules?offset=15", searchModulesURI("", 15))
 }
