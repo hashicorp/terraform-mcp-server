@@ -124,10 +124,10 @@ func TestGetTeam(t *testing.T) {
 	require.NotEmpty(t, resultText, "Tool call result must not be empty")
 
 	// MarshalPayloadWithoutIncluded returns a JSON:API envelope, not a flat object.
-	assert.Equal(t, teamID, gjson.Get(resultText, idPath()).String(), "Response should contain the requested team ID")
-	assert.NotEmpty(t, gjson.Get(resultText, attr("name")).String(), "Response should contain the team name")
-	assert.NotEmpty(t, gjson.Get(resultText, attr("visibility")).String(), "Response should contain the team visibility")
-	assert.True(t, gjson.Get(resultText, attr("users-count")).Exists(), "Response should contain the user count field")
+	assert.Equal(t, teamID, gjson.Get(resultText, "id").String(), "Response should contain the requested team ID")
+	assert.NotEmpty(t, gjson.Get(resultText, "name").String(), "Response should contain the team name")
+	assert.NotEmpty(t, gjson.Get(resultText, "visibility").String(), "Response should contain the team visibility")
+	assert.True(t, gjson.Get(resultText, "users-count").Exists(), "Response should contain the user count field")
 }
 
 func TestAddTeamMember(t *testing.T) {

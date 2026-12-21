@@ -12,10 +12,9 @@ type ToolDef struct {
 	RequiresTFOps bool // additionally gated behind ENABLE_TF_OPERATIONS=true
 }
 
-// AllTools is the full list of tools known to the server. Both the
-// mark3labs and official-SDK registration code should walk this via
-// ToolFilter.EnabledTools instead of hardcoding their own per-tool
-// if-chain (see filter.go).
+// AllTools is the full list of tools known to the server. Registration code
+// should walk this via ToolFilter.EnabledTools instead of hardcoding its own
+// per-tool if-chain (see filter.go).
 var AllTools = []ToolDef{
 	// Public Registry tools (providers, modules, policies) — no TFE session needed
 	{Name: "search_provider_docs", Toolset: Registry},

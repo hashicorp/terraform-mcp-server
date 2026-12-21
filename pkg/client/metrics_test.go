@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mark3labs/mcp-go/mcp"
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,83 +60,6 @@ func TestLoadMetricsConfigFromEnv(t *testing.T) {
 	})
 }
 
-func TestRecordToolCallRecordsMetrics(t *testing.T) {
-	reader := sdkmetric.NewManualReader()
-	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	t.Cleanup(func() {
-		require.NoError(t, provider.Shutdown(context.Background()))
-	})
-
-	meter := provider.Meter("test-service")
-	toolCounter, err := meter.Int64Counter("mcp_tool_calls_total")
-	require.NoError(t, err)
-	errorCounter, err := meter.Int64Counter("mcp_tool_errors_total")
-	require.NoError(t, err)
-	latencyHistogram, err := meter.Float64Histogram("mcp_tool_duration_seconds")
-	require.NoError(t, err)
-
-	config := MetricsConfig{
-		Enabled:               true,
-		ServiceName:           "terraform-mcp-server",
-		ServiceVersion:        "1.2.3",
-		MeterProvider:         provider,
-		ToolCounter:           toolCounter,
-		ErrorCounter:          errorCounter,
-		ToolCallLatencyBucket: latencyHistogram,
-	}
-
-	logger := testLogger()
-
-	request := &mcp.CallToolRequest{
-		Params: mcp.CallToolParams{Name: "list_runs"},
-	}
-
-	RecordToolCall(
-		context.Background(),
-		time.Now().Add(-150*time.Millisecond),
-		true,
-		"request-1",
-		request,
-		config,
-		logger,
-	)
-
-	resourceMetrics := collectResourceMetrics(t, reader)
-
-	toolCalls := findInt64SumMetric(t, resourceMetrics, "mcp_tool_calls_total")
-	require.Len(t, toolCalls.DataPoints, 1)
-	assert.EqualValues(t, 1, toolCalls.DataPoints[0].Value)
-	assert.Contains(t, toolCalls.DataPoints[0].Attributes.ToSlice(), attribute.String("tool.name", "list_runs"))
-	assert.Contains(t, toolCalls.DataPoints[0].Attributes.ToSlice(), attribute.String("service.name", "terraform-mcp-server"))
-	assert.Contains(t, toolCalls.DataPoints[0].Attributes.ToSlice(), attribute.String("service.version", "1.2.3"))
-
-	errorCalls := findInt64SumMetric(t, resourceMetrics, "mcp_tool_errors_total")
-	require.Len(t, errorCalls.DataPoints, 1)
-	assert.EqualValues(t, 1, errorCalls.DataPoints[0].Value)
-
-	latency := findFloat64HistogramMetric(t, resourceMetrics, "mcp_tool_duration_seconds")
-	require.Len(t, latency.DataPoints, 1)
-	assert.EqualValues(t, 1, latency.DataPoints[0].Count)
-	assert.Greater(t, latency.DataPoints[0].Sum, 0.0)
-}
-
-func TestRecordToolCallSkipsWhenMetricsDisabled(t *testing.T) {
-	logger := log.New()
-	logger.SetOutput(io.Discard)
-
-	assert.NotPanics(t, func() {
-		RecordToolCall(
-			context.Background(),
-			time.Now(),
-			false,
-			"request-2",
-			&mcp.CallToolRequest{Params: mcp.CallToolParams{Name: "list_runs"}},
-			MetricsConfig{Enabled: false},
-			logger,
-		)
-	})
-}
-
 func collectResourceMetrics(t *testing.T, reader *sdkmetric.ManualReader) metricdata.ResourceMetrics {
 	t.Helper()
 
@@ -161,24 +83,6 @@ func findInt64SumMetric(t *testing.T, resourceMetrics metricdata.ResourceMetrics
 
 	t.Fatalf("metric %s not found", name)
 	return metricdata.Sum[int64]{}
-}
-
-func findFloat64HistogramMetric(t *testing.T, resourceMetrics metricdata.ResourceMetrics, name string) metricdata.Histogram[float64] {
-	t.Helper()
-
-	for _, scope := range resourceMetrics.ScopeMetrics {
-		for _, metric := range scope.Metrics {
-			if metric.Name != name {
-				continue
-			}
-			data, ok := metric.Data.(metricdata.Histogram[float64])
-			require.Truef(t, ok, "metric %s was not a float64 histogram", name)
-			return data
-		}
-	}
-
-	t.Fatalf("metric %s not found", name)
-	return metricdata.Histogram[float64]{}
 }
 
 func newTestMetricsConfig(t *testing.T) (MetricsConfig, *sdkmetric.ManualReader) {
@@ -237,10 +141,6 @@ func orgCallCounts(t *testing.T, reader *sdkmetric.ManualReader) (map[string]int
 		}
 	}
 	return nil, false
-}
-
-func orgToolRequest(args map[string]any) *mcp.CallToolRequest {
-	return &mcp.CallToolRequest{Params: mcp.CallToolParams{Name: "list_workspaces", Arguments: args}}
 }
 
 // Test 1: Records client type with correct attributes
@@ -335,31 +235,6 @@ func TestRecordClientTypeMetricsDisabled(t *testing.T) {
 	})
 }
 
-// An org is counted when the call succeeds and is not counted when it fails.
-// The success case doubles as the positive control for the error case: it proves
-// the instrument is wired up, so "not counted" cannot pass just because the
-// counter is nil.
-func TestRecordToolCallCountsOrgOnSuccessNotOnError(t *testing.T) {
-	config, reader := newTestMetricsConfig(t)
-	args := map[string]any{"terraform_org_name": "acme"}
-
-	RecordToolCall(context.Background(), time.Now(), false, "r1", orgToolRequest(args), config, testLogger())
-	RecordToolCall(context.Background(), time.Now(), true, "r2", orgToolRequest(args), config, testLogger())
-	RecordToolCall(context.Background(), time.Now(), true, "r3", orgToolRequest(map[string]any{"terraform_org_name": "failed-only-org"}), config, testLogger())
-
-	counts, found := orgCallCounts(t, reader)
-	require.True(t, found)
-	assert.Equal(t, map[string]int64{"acme": 1}, counts, "only the successful call counts, and an org with only failures does not appear")
-
-	// The error counter still sees both failures: the org metric did not change existing behavior
-	errorCalls := findInt64SumMetric(t, collectResourceMetrics(t, reader), "mcp_tool_errors_total")
-	var errs int64
-	for _, dp := range errorCalls.DataPoints {
-		errs += dp.Value
-	}
-	assert.EqualValues(t, 2, errs)
-}
-
 func TestRecordOrgToolCallNormalizesOrgName(t *testing.T) {
 	config, reader := newTestMetricsConfig(t)
 
@@ -377,33 +252,6 @@ func TestNormalizeOrgName(t *testing.T) {
 	assert.Equal(t, "acme-corp", NormalizeOrgName("  Acme-Corp "))
 	assert.Equal(t, "", NormalizeOrgName("   "))
 	assert.Equal(t, "", NormalizeOrgName(""))
-}
-
-// Tools without a usable org argument are skipped. A control call with a real
-// org is recorded in every case, so an empty result means "skipped", not "broken".
-func TestRecordToolCallSkipsToolsWithoutOrg(t *testing.T) {
-	tests := []struct {
-		name string
-		args map[string]any
-	}{
-		{name: "tool with no org argument (e.g. get_run_details)", args: map[string]any{"run_id": "run-123"}},
-		{name: "no arguments at all", args: nil},
-		{name: "blank org", args: map[string]any{"terraform_org_name": ""}},
-		{name: "whitespace org", args: map[string]any{"terraform_org_name": "   "}},
-		{name: "non-string org", args: map[string]any{"terraform_org_name": 42}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			config, reader := newTestMetricsConfig(t)
-
-			RecordToolCall(context.Background(), time.Now(), false, "r1", orgToolRequest(tt.args), config, testLogger())
-			RecordToolCall(context.Background(), time.Now(), false, "r2", orgToolRequest(map[string]any{"terraform_org_name": "control-org"}), config, testLogger())
-
-			counts, found := orgCallCounts(t, reader)
-			require.True(t, found, "control call must be recorded")
-			assert.Equal(t, map[string]int64{"control-org": 1}, counts, "the call without a usable org must add nothing")
-		})
-	}
 }
 
 func TestRecordOrgToolCallNoopWhenNotConfigured(t *testing.T) {

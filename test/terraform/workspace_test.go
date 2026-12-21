@@ -22,13 +22,6 @@ func TestCreateNoCodeWorkspace(t *testing.T) {
 	s := newTestingSession(t)
 	defer s.Close()
 
-	// mcp-go v1.5 uses protocol 2026-07-28, which doesn't let the server send
-	// elicitation requests. We're dropping mark3labs instead of
-	// porting the legacy tool, so this only runs against official.
-	if !officialEndpoint() {
-		t.Skip("legacy create_no_code_workspace uses server-initiated elicitation, which protocol 2026-07-28 removed")
-	}
-
 	client := tfeClient(t)
 
 	project, err := client.Projects.Create(t.Context(), tfeOrgName, tfe.ProjectCreateOptions{
@@ -93,7 +86,7 @@ func TestCreateNoCodeWorkspace(t *testing.T) {
 	require.False(t, result.IsError, "create_no_code_workspace should not return an error: %s", resultText)
 	require.NotEmpty(t, resultText, "create_no_code_workspace result should not be empty")
 
-	workspaceID := gjson.Get(resultText, pick("data.attributes.workspace_id", "workspace_id")).String()
+	workspaceID := gjson.Get(resultText, "workspace_id").String()
 	require.NotEmpty(t, workspaceID, "create_no_code_workspace should return a workspace_id")
 
 	workspace, err := client.Workspaces.ReadByID(t.Context(), workspaceID)
@@ -110,8 +103,6 @@ func TestCreateNoCodeWorkspace(t *testing.T) {
 }
 
 func TestWorkspaceHappyPath(t *testing.T) {
-	// TODO: Switch to the official SDK requests and assertions, then remove the
-	// legacy references once the SDK migration is complete.
 	requireTfOperations(t)
 	client := tfeClient(t)
 	s := newTestingSession(t)
@@ -128,9 +119,9 @@ func TestWorkspaceHappyPath(t *testing.T) {
 	require.False(t, createResult.IsError, "create_workspace should not return an error")
 	require.NotEmpty(t, createResultText, "create_workspace result should not be empty")
 
-	assert.Equal(t, wsName, gjson.Get(createResultText, pick("data.attributes.workspace.name", "workspace_name")).String(), "Created workspace name should match the requested name")
+	assert.Equal(t, wsName, gjson.Get(createResultText, "workspace_name").String(), "Created workspace name should match the requested name")
 
-	wsID := gjson.Get(createResultText, pick("data.attributes.workspace_id", "workspace_id")).String()
+	wsID := gjson.Get(createResultText, "workspace_id").String()
 	require.NotEmpty(t, wsID, "create_workspace should return a workspace_id")
 
 	// Ensure the workspace is deleted at the end of the test using the TFE client
@@ -166,11 +157,8 @@ func TestWorkspaceHappyPath(t *testing.T) {
 			"workspace_name":     wsName,
 		})
 		require.False(t, getResult.IsError, "get_workspace_details should not return an error")
-		if !officialEndpoint() {
-			assert.True(t, gjson.Get(getResultText, "data.attributes.success").Bool(), "Response should indicate success")
-		}
-		assert.Equal(t, wsName, gjson.Get(getResultText, pick("data.attributes.workspace.name", "workspace_name")).String(), "Workspace name should match")
-		assert.Equal(t, wsID, gjson.Get(getResultText, pick("data.attributes.workspace_id", "workspace_id")).String(), "get_workspace_details should return the workspace ID")
+		assert.Equal(t, wsName, gjson.Get(getResultText, "workspace_name").String(), "Workspace name should match")
+		assert.Equal(t, wsID, gjson.Get(getResultText, "workspace_id").String(), "get_workspace_details should return the workspace ID")
 	})
 
 	// Workspace variables tests
@@ -188,7 +176,7 @@ func TestWorkspaceHappyPath(t *testing.T) {
 			"description":        updatedDescription,
 		})
 		require.False(t, updateResult.IsError, "update_workspace should not return an error")
-		assert.Equal(t, updatedDescription, gjson.Get(updateResultText, pick("data.attributes.description", "description")).String(), "Updated description should be reflected in the response")
+		assert.Equal(t, updatedDescription, gjson.Get(updateResultText, "description").String(), "Updated description should be reflected in the response")
 
 		// Get workspace details after update — confirm the description change persisted
 		getResult, getResultText := callTool(t, s, "get_workspace_details", map[string]any{
@@ -196,7 +184,7 @@ func TestWorkspaceHappyPath(t *testing.T) {
 			"workspace_name":     wsName,
 		})
 		require.False(t, getResult.IsError, "get_workspace_details after update should not return an error")
-		assert.Equal(t, updatedDescription, gjson.Get(getResultText, pick("data.attributes.workspace.description", "description")).String(), "get_workspace_details should reflect the updated description")
+		assert.Equal(t, updatedDescription, gjson.Get(getResultText, "description").String(), "get_workspace_details should reflect the updated description")
 	})
 
 	// Delete workspace
@@ -205,11 +193,9 @@ func TestWorkspaceHappyPath(t *testing.T) {
 			"workspace_id": wsID,
 		})
 		require.False(t, deleteResult.IsError, "delete_workspace_safely should not return an error")
-		if officialEndpoint() {
-			assert.Equal(t, wsID, gjson.Get(deleteResultText, "workspace_id").String(), "delete_workspace_safely should return the workspace ID")
-			assert.Equal(t, wsName, gjson.Get(deleteResultText, "workspace_name").String(), "delete_workspace_safely should return the workspace name")
-			assert.True(t, gjson.Get(deleteResultText, "deleted").Bool(), "delete_workspace_safely should report the workspace as deleted")
-		}
+		assert.Equal(t, wsID, gjson.Get(deleteResultText, "workspace_id").String(), "delete_workspace_safely should return the workspace ID")
+		assert.Equal(t, wsName, gjson.Get(deleteResultText, "workspace_name").String(), "delete_workspace_safely should return the workspace name")
+		assert.True(t, gjson.Get(deleteResultText, "deleted").Bool(), "delete_workspace_safely should report the workspace as deleted")
 
 		// Get workspace details after delete — confirm it no longer exists
 		getResult, _ := callTool(t, s, "get_workspace_details", map[string]any{
@@ -255,19 +241,17 @@ func runVariablesTest(t *testing.T, s *mcp.ClientSession, wsName string) {
 	t.Run("Workspace variables", func(t *testing.T) {
 		// Create variable
 		createVarResult, createVarResultText := callTool(t, s, "create_workspace_variable", map[string]any{
-			"terraform_org_name":            tfeOrgName,
-			"workspace_name":                wsName,
-			pick("key", "variable_key"):     "test_key",
-			pick("value", "variable_value"): "initial_value",
-			"category":                      "terraform",
-			"description":                   "Created by integration test",
+			"terraform_org_name": tfeOrgName,
+			"workspace_name":     wsName,
+			"variable_key":       "test_key",
+			"variable_value":     "initial_value",
+			"category":           "terraform",
+			"description":        "Created by integration test",
 		})
 		require.False(t, createVarResult.IsError, "create_workspace_variable should not return an error")
-		if officialEndpoint() {
-			assert.Equal(t, "test_key", gjson.Get(createVarResultText, "key").String(), "created variable key should match")
-			assert.Equal(t, "initial_value", gjson.Get(createVarResultText, "value").String(), "created variable value should match")
-			assert.Equal(t, "terraform", gjson.Get(createVarResultText, "category").String(), "created variable category should match")
-		}
+		assert.Equal(t, "test_key", gjson.Get(createVarResultText, "key").String(), "created variable key should match")
+		assert.Equal(t, "initial_value", gjson.Get(createVarResultText, "value").String(), "created variable value should match")
+		assert.Equal(t, "terraform", gjson.Get(createVarResultText, "category").String(), "created variable category should match")
 
 		// List variables — confirm the variable exists and capture its ID
 		listVarsResult, listVarsResultText := callTool(t, s, "list_workspace_variables", map[string]any{
@@ -276,26 +260,24 @@ func runVariablesTest(t *testing.T, s *mcp.ClientSession, wsName string) {
 		})
 
 		require.False(t, listVarsResult.IsError, "list_workspace_variables should not return an error")
-		require.Greater(t, int(gjson.Get(listVarsResultText, listPath()+".#").Int()), 0, "variable list should not be empty after creation")
+		require.Greater(t, int(gjson.Get(listVarsResultText, "items.#").Int()), 0, "variable list should not be empty after creation")
 
-		varID := gjson.Get(listVarsResultText, pick("data.0.id", "items.0.id")).String()
+		varID := gjson.Get(listVarsResultText, "items.0.id").String()
 		require.NotEmpty(t, varID, "Variable should have an ID")
-		assert.Equal(t, "test_key", gjson.Get(listVarsResultText, pick("data.0.attributes.key", "items.0.key")).String(), "variable key should match")
-		assert.Equal(t, "initial_value", gjson.Get(listVarsResultText, pick("data.0.attributes.value", "items.0.value")).String(), "variable value should match initial value")
+		assert.Equal(t, "test_key", gjson.Get(listVarsResultText, "items.0.key").String(), "variable key should match")
+		assert.Equal(t, "initial_value", gjson.Get(listVarsResultText, "items.0.value").String(), "variable value should match initial value")
 
 		// Update variable
 		updateVarResult, updateVarResultText := callTool(t, s, "update_workspace_variable", map[string]any{
-			"terraform_org_name":            tfeOrgName,
-			"workspace_name":                wsName,
-			"variable_id":                   varID,
-			pick("key", "variable_key"):     "test_key",
-			pick("value", "variable_value"): "updated_value",
+			"terraform_org_name": tfeOrgName,
+			"workspace_name":     wsName,
+			"variable_id":        varID,
+			"variable_key":       "test_key",
+			"variable_value":     "updated_value",
 		})
 		require.False(t, updateVarResult.IsError, "update_workspace_variable should not return an error")
-		if officialEndpoint() {
-			assert.Equal(t, "test_key", gjson.Get(updateVarResultText, "key").String(), "updated variable key should match")
-			assert.Equal(t, "updated_value", gjson.Get(updateVarResultText, "value").String(), "updated variable value should match")
-		}
+		assert.Equal(t, "test_key", gjson.Get(updateVarResultText, "key").String(), "updated variable key should match")
+		assert.Equal(t, "updated_value", gjson.Get(updateVarResultText, "value").String(), "updated variable value should match")
 
 		// List again — confirm the updated value
 		listAfterResult, listAfterResultText := callTool(t, s, "list_workspace_variables", map[string]any{
@@ -303,7 +285,7 @@ func runVariablesTest(t *testing.T, s *mcp.ClientSession, wsName string) {
 			"workspace_name":     wsName,
 		})
 		require.False(t, listAfterResult.IsError, "list_workspace_variables after update should not return an error")
-		assert.Equal(t, "updated_value", gjson.Get(listAfterResultText, pick("data.0.attributes.value", "items.0.value")).String(), "variable value should reflect the update")
+		assert.Equal(t, "updated_value", gjson.Get(listAfterResultText, "items.0.value").String(), "variable value should reflect the update")
 	})
 }
 
@@ -352,7 +334,7 @@ func TestWorkspaceErrorPaths(t *testing.T) {
 		require.False(t, first.IsError, "first create_workspace should succeed")
 
 		// Register cleanup using the workspace ID returned directly by create_workspace.
-		wsID := gjson.Get(firstText, pick("data.attributes.workspace_id", "workspace_id")).String()
+		wsID := gjson.Get(firstText, "workspace_id").String()
 		require.NotEmpty(t, wsID, "workspace should appear in list after first create")
 		defer client.Workspaces.SafeDeleteByID(t.Context(), wsID)
 
@@ -418,11 +400,11 @@ func TestWorkspaceErrorPaths(t *testing.T) {
 	// create_workspace_variable — non-existent workspace
 	t.Run("create_workspace_variable non-existent workspace", func(t *testing.T) {
 		result, resultText := callTool(t, s, "create_workspace_variable", map[string]any{
-			"terraform_org_name":            tfeOrgName,
-			"workspace_name":                nonExistentWs,
-			pick("key", "variable_key"):     "some_key",
-			pick("value", "variable_value"): "some_value",
-			"category":                      "terraform",
+			"terraform_org_name": tfeOrgName,
+			"workspace_name":     nonExistentWs,
+			"variable_key":       "some_key",
+			"variable_value":     "some_value",
+			"category":           "terraform",
 		})
 		assert.True(t, result.IsError, "create_workspace_variable with a non-existent workspace should return an error")
 		assert.NotContains(t, resultText, "missing properties", "should fail on the workspace lookup, not schema validation")
@@ -431,11 +413,11 @@ func TestWorkspaceErrorPaths(t *testing.T) {
 	// create_workspace_variable — non-existent org
 	t.Run("create_workspace_variable non-existent org", func(t *testing.T) {
 		result, resultText := callTool(t, s, "create_workspace_variable", map[string]any{
-			"terraform_org_name":            nonExistentOrg,
-			"workspace_name":                nonExistentWs,
-			pick("key", "variable_key"):     "some_key",
-			pick("value", "variable_value"): "some_value",
-			"category":                      "terraform",
+			"terraform_org_name": nonExistentOrg,
+			"workspace_name":     nonExistentWs,
+			"variable_key":       "some_key",
+			"variable_value":     "some_value",
+			"category":           "terraform",
 		})
 		assert.True(t, result.IsError, "create_workspace_variable with a non-existent org should return an error")
 		assert.NotContains(t, resultText, "missing properties", "should fail on the org lookup, not schema validation")
@@ -444,11 +426,11 @@ func TestWorkspaceErrorPaths(t *testing.T) {
 	// update_workspace_variable — non-existent workspace
 	t.Run("update_workspace_variable non-existent workspace", func(t *testing.T) {
 		result, _ := callTool(t, s, "update_workspace_variable", map[string]any{
-			"terraform_org_name":            tfeOrgName,
-			"workspace_name":                nonExistentWs,
-			"variable_id":                   nonExistentVarID,
-			pick("key", "variable_key"):     "some_key",
-			pick("value", "variable_value"): "some_value",
+			"terraform_org_name": tfeOrgName,
+			"workspace_name":     nonExistentWs,
+			"variable_id":        nonExistentVarID,
+			"variable_key":       "some_key",
+			"variable_value":     "some_value",
 		})
 		assert.True(t, result.IsError, "update_workspace_variable with a non-existent workspace should return an error")
 	})
@@ -464,16 +446,16 @@ func TestWorkspaceErrorPaths(t *testing.T) {
 		})
 		require.False(t, createResult.IsError, "setup create_workspace should succeed")
 
-		wsID := gjson.Get(createText, pick("data.attributes.workspace_id", "workspace_id")).String()
+		wsID := gjson.Get(createText, "workspace_id").String()
 		require.NotEmpty(t, wsID)
 		defer client.Workspaces.SafeDeleteByID(t.Context(), wsID)
 
 		result, _ := callTool(t, s, "update_workspace_variable", map[string]any{
-			"terraform_org_name":            tfeOrgName,
-			"workspace_name":                wsName,
-			"variable_id":                   nonExistentVarID,
-			pick("key", "variable_key"):     "some_key",
-			pick("value", "variable_value"): "some_value",
+			"terraform_org_name": tfeOrgName,
+			"workspace_name":     wsName,
+			"variable_id":        nonExistentVarID,
+			"variable_key":       "some_key",
+			"variable_value":     "some_value",
 		})
 		assert.True(t, result.IsError, "update_workspace_variable with a non-existent variable ID should return an error")
 	})

@@ -16,17 +16,11 @@ import (
 	"time"
 
 	"github.com/hashicorp/go-tfe"
-	"github.com/hashicorp/terraform-mcp-server/pkg/client"
-	"github.com/mark3labs/mcp-go/mcp"
-	"github.com/mark3labs/mcp-go/server"
+
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-type queryStatusTestSession struct {
-	id string
-}
 
 type queryRunsStub struct {
 	tfe.QueryRuns
@@ -53,41 +47,43 @@ func (c *queryStatusWaitContext) Done() <-chan struct{} {
 	return c.Context.Done()
 }
 
-func (queryStatusTestSession) Initialize() {}
+func TestFormatQueryStatusTerminalAndNonterminal(t *testing.T) {
+	t.Run("terminal has no retry hint", func(t *testing.T) {
+		server := queryStatusTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			writeQueryStatusResponse(w, tfe.QueryRunFinished)
+		})
+		ctx := context.Background()
+		response, err := waitForQueryStatus(ctx, ctx, queryStatusTFEClient(t, server), "qry-test", time.Millisecond, nil)
+		require.NoError(t, err)
+		assert.Equal(t, "qry-test", response.ID)
+		assert.True(t, response.Terminal)
+		assert.Zero(t, response.RetryAfterSeconds)
 
-func (queryStatusTestSession) Initialized() bool { return true }
+		text, err := FormatQueryStatus(response)
+		require.NoError(t, err)
+		assert.Contains(t, text, "get_search_query_summary")
+		assert.Contains(t, text, `"query_run_id":"qry-test"`)
+		assert.Contains(t, text, `"terminal":true`)
+		assert.NotContains(t, text, `"retry_after_seconds"`)
+	})
 
-func (queryStatusTestSession) NotificationChannel() chan<- mcp.JSONRPCNotification { return nil }
+	t.Run("nonterminal asks the caller to poll again", func(t *testing.T) {
+		server := queryStatusTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			writeQueryStatusResponse(w, tfe.QueryRunRunning)
+		})
+		pollCtx, cancel := context.WithTimeoutCause(context.Background(), 10*time.Millisecond, errQueryStatusWaitBudgetExceeded)
+		defer cancel()
+		response, err := waitForQueryStatus(context.Background(), pollCtx, queryStatusTFEClient(t, server), "qry-test", time.Second, nil)
+		require.NoError(t, err)
+		assert.False(t, response.Terminal)
+		assert.Equal(t, 5, response.RetryAfterSeconds)
 
-func (s queryStatusTestSession) SessionID() string { return s.id }
-
-func TestGetQueryStatusDefinition(t *testing.T) {
-	tool := GetQueryStatus(silentLogger())
-
-	assert.Equal(t, "get_search_query_status", tool.Tool.Name)
-	assert.Contains(t, tool.Tool.InputSchema.Required, "query_run_id")
-	assert.Contains(t, tool.Tool.Description, "bounded call")
-	assert.Contains(t, tool.Tool.Description, "same ID")
-	assert.Contains(t, tool.Tool.Description, "finished, errored or canceled")
-	assert.Contains(t, tool.Tool.Description, "existing authorized")
-	assert.NotContains(t, tool.Tool.Description, "latest-query-run")
-	assert.Contains(t, tool.Tool.Description, "get_search_query_summary")
-	assert.Contains(t, tool.Tool.Description, "do not execute another query")
-	assert.Contains(t, tool.Tool.Description, "Terminal status does not imply selectable")
-	assert.Equal(t, "object", tool.Tool.OutputSchema.Type)
-	assert.Contains(t, tool.Tool.OutputSchema.Properties, "query_run_id")
-	assert.Contains(t, tool.Tool.OutputSchema.Properties, "status")
-	assert.Contains(t, tool.Tool.OutputSchema.Properties, "terminal")
-	assert.Contains(t, tool.Tool.OutputSchema.Properties, "retry_after_seconds")
-	assert.Contains(t, tool.Tool.OutputSchema.Properties, "message")
-	assert.Contains(t, tool.Tool.OutputSchema.Properties, "status_timestamps")
-	assert.ElementsMatch(t, []string{"query_run_id", "status", "terminal", "message"}, tool.Tool.OutputSchema.Required)
-	require.NotNil(t, tool.Tool.Annotations.ReadOnlyHint)
-	assert.True(t, *tool.Tool.Annotations.ReadOnlyHint)
-	require.NotNil(t, tool.Tool.Annotations.DestructiveHint)
-	assert.False(t, *tool.Tool.Annotations.DestructiveHint)
-	require.NotNil(t, tool.Tool.Annotations.OpenWorldHint)
-	assert.True(t, *tool.Tool.Annotations.OpenWorldHint)
+		text, err := FormatQueryStatus(response)
+		require.NoError(t, err)
+		assert.Contains(t, text, "get_search_query_status again with the same query_run_id after 5 seconds")
+		assert.Contains(t, text, `"query_run_id":"qry-test"`)
+		assert.Contains(t, text, `"retry_after_seconds":5`)
+	})
 }
 
 func TestWaitForQueryStatusPollsUntilFinished(t *testing.T) {
@@ -360,129 +356,6 @@ func TestWaitForQueryStatusRejectsInvalidPollingConfiguration(t *testing.T) {
 	assert.EqualError(t, err, "poll interval must be greater than zero")
 }
 
-func TestGetQueryStatusHandlerReturnsStructuredAndTextResults(t *testing.T) {
-	server := queryStatusTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeQueryStatusResponse(w, tfe.QueryRunFinished)
-	})
-	ctx := queryStatusHandlerContext(t, server)
-	request := mcp.CallToolRequest{Params: mcp.CallToolParams{
-		Name:      "get_search_query_status",
-		Arguments: map[string]any{"query_run_id": "qry-test"},
-	}}
-
-	result, err := getQueryStatusHandlerWithConfig(ctx, request, silentLogger(), testQueryStatusPollConfig())
-
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	assert.False(t, result.IsError)
-	structured, ok := result.StructuredContent.(*queryStatusResponse)
-	require.True(t, ok)
-	assert.Equal(t, "qry-test", structured.ID)
-	assert.Equal(t, tfe.QueryRunFinished, structured.Status)
-	assert.True(t, structured.Terminal)
-	assert.Zero(t, structured.RetryAfterSeconds)
-	require.Len(t, result.Content, 1)
-	text, ok := mcp.AsTextContent(result.Content[0])
-	require.True(t, ok)
-	assert.Contains(t, text.Text, "get_search_query_summary")
-	assert.Contains(t, text.Text, `"query_run_id":"qry-test"`)
-	assert.Contains(t, text.Text, `"terminal":true`)
-	assert.NotContains(t, text.Text, `"retry_after_seconds"`)
-}
-
-func TestGetQueryStatusHandlerReturnsNonterminalStatusAsSuccess(t *testing.T) {
-	server := queryStatusTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeQueryStatusResponse(w, tfe.QueryRunRunning)
-	})
-	ctx := queryStatusHandlerContext(t, server)
-	request := mcp.CallToolRequest{Params: mcp.CallToolParams{
-		Name:      "get_search_query_status",
-		Arguments: map[string]any{"query_run_id": "qry-test"},
-	}}
-
-	result, err := getQueryStatusHandlerWithConfig(ctx, request, silentLogger(), testQueryStatusPollConfig())
-
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	assert.False(t, result.IsError)
-	structured, ok := result.StructuredContent.(*queryStatusResponse)
-	require.True(t, ok)
-	assert.Equal(t, "qry-test", structured.ID)
-	assert.Equal(t, tfe.QueryRunRunning, structured.Status)
-	assert.False(t, structured.Terminal)
-	assert.Equal(t, 5, structured.RetryAfterSeconds)
-	require.Len(t, result.Content, 1)
-	text, ok := mcp.AsTextContent(result.Content[0])
-	require.True(t, ok)
-	assert.Contains(t, text.Text, "get_search_query_status again with the same query_run_id after 5 seconds")
-	assert.Contains(t, text.Text, `"query_run_id":"qry-test"`)
-	assert.Contains(t, text.Text, `"retry_after_seconds":5`)
-}
-
-func TestGetQueryStatusHandlerReturnsAPIFailureAsToolError(t *testing.T) {
-	server := queryStatusTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/vnd.api+json")
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"errors":[{"detail":"signed-url-secret https://example.test/logs?token=secret"}]}`))
-	})
-	ctx := queryStatusHandlerContext(t, server)
-	request := mcp.CallToolRequest{Params: mcp.CallToolParams{
-		Name:      "get_search_query_status",
-		Arguments: map[string]any{"query_run_id": "qry-missing"},
-	}}
-
-	result, err := getQueryStatusHandlerWithConfig(ctx, request, silentLogger(), testQueryStatusPollConfig())
-
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	assert.True(t, result.IsError)
-	assert.Nil(t, result.StructuredContent)
-	require.Len(t, result.Content, 1)
-	text, ok := mcp.AsTextContent(result.Content[0])
-	require.True(t, ok)
-	assert.Equal(t, "query_run_unavailable", text.Text)
-	assert.NotContains(t, text.Text, "signed-url-secret")
-	assert.NotContains(t, text.Text, "example.test")
-}
-
-func TestGetQueryStatusHandlerRejectsMissingQueryRunID(t *testing.T) {
-	request := mcp.CallToolRequest{Params: mcp.CallToolParams{
-		Name:      "get_search_query_status",
-		Arguments: map[string]any{"query_run_id": "  "},
-	}}
-
-	result, err := getQueryStatusHandlerWithConfig(context.Background(), request, silentLogger(), testQueryStatusPollConfig())
-
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	assert.True(t, result.IsError)
-}
-
-func TestGetQueryStatusHandlerPreservesCallerCancellation(t *testing.T) {
-	server := queryStatusTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeQueryStatusResponse(w, tfe.QueryRunRunning)
-	})
-	ctx := queryStatusHandlerContext(t, server)
-	ctx, cancel := context.WithCancelCause(ctx)
-	callerErr := errors.New("MCP request canceled")
-	cancel(callerErr)
-	request := mcp.CallToolRequest{Params: mcp.CallToolParams{
-		Name:      "get_search_query_status",
-		Arguments: map[string]any{"query_run_id": "qry-test"},
-	}}
-
-	result, err := getQueryStatusHandlerWithConfig(ctx, request, silentLogger(), testQueryStatusPollConfig())
-
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	assert.True(t, result.IsError)
-	require.Len(t, result.Content, 1)
-	text, ok := mcp.AsTextContent(result.Content[0])
-	require.True(t, ok)
-	assert.Equal(t, "query_run_unavailable", text.Text)
-	assert.NotContains(t, text.Text, callerErr.Error())
-}
-
 func TestWaitForQueryStatusLogsPollingAndCancellation(t *testing.T) {
 	var buf bytes.Buffer
 	logger := log.New()
@@ -592,24 +465,6 @@ func queryStatusTFEClient(t *testing.T, testServer *httptest.Server) *tfe.Client
 	return tfeClient
 }
 
-func queryStatusHandlerContext(t *testing.T, testServer *httptest.Server) context.Context {
-	t.Helper()
-	sessionID := "get-query-status-" + t.Name()
-	t.Setenv(client.TerraformToken, "test-token")
-	_, err := client.NewTfeClient(sessionID, testServer.URL, false, "test-token", "", silentLogger())
-	require.NoError(t, err)
-	t.Cleanup(func() { client.DeleteTfeClient(sessionID) })
-	mcpServer := server.NewMCPServer("test", "test")
-	return mcpServer.WithContext(context.Background(), queryStatusTestSession{id: sessionID})
-}
-
-func testQueryStatusPollConfig() queryStatusPollConfig {
-	return queryStatusPollConfig{
-		pollInterval: time.Millisecond,
-		waitBudget:   10 * time.Millisecond,
-	}
-}
-
 func writeQueryStatusResponse(w http.ResponseWriter, status tfe.QueryRunStatus) {
 	w.Header().Set("Content-Type", "application/vnd.api+json")
 	_, _ = fmt.Fprintf(w, `{"data":{"type":"queries","id":"qry-test","attributes":{"status":%q,"terraform-version":"1.14.0","generate-config-out":false}}}`, status)
@@ -618,5 +473,3 @@ func writeQueryStatusResponse(w http.ResponseWriter, status tfe.QueryRunStatus) 
 func queryStatusStubClient(read func(context.Context, string) (*tfe.QueryRun, error)) *tfe.Client {
 	return &tfe.Client{QueryRuns: queryRunsStub{read: read}}
 }
-
-var _ server.ClientSession = queryStatusTestSession{}

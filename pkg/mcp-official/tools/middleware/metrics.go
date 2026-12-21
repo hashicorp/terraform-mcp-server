@@ -13,10 +13,8 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// Metrics is the go-sdk equivalent of main.go's attachMetricsHooks. Unlike
-// the mark3labs hooks, it doesn't need a sessionClientInfo cache populated by
-// a separate AddAfterInitialize hook — ServerSession.InitializeParams()
-// already gives us the client info directly.
+// Metrics records tool call metrics. The client info comes directly from
+// ServerSession.InitializeParams(), so no per-session cache is needed.
 func Metrics(metricsConfig tfeclient.MetricsConfig, logger *log.Logger) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {

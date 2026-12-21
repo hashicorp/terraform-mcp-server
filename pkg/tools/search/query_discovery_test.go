@@ -9,12 +9,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/hashicorp/go-tfe"
-	"github.com/mark3labs/mcp-go/mcp"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -452,57 +451,4 @@ func TestQueryProvenanceRejectsWhitespaceOnlyRawRelationshipID(t *testing.T) {
 	_, err = readQueryDiscoveryProvenance(context.Background(), client, "qry-test")
 	require.EqualError(t, err, "query_provenance_unavailable")
 	require.Zero(t, noCodeQueryReads)
-}
-
-func TestLegacyQuerySummaryProjectsBoundedSelectableResults(t *testing.T) {
-	var backend *httptest.Server
-	backend = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/vnd.api+json")
-		switch r.URL.Path {
-		case "/api/v2/ping":
-			w.WriteHeader(http.StatusOK)
-		case "/api/v2/queries/qry-test":
-			_, _ = fmt.Fprintf(w, `{"data":{"type":"queries","id":"qry-test","attributes":{"status":"finished","generate-config-out":true,"log-read-url":%q},"relationships":{"workspace":{"data":{"type":"workspaces","id":"ws-test"}},"no-code-query":{"data":{"type":"no-code-queries","id":"ncqry-test"}}}}}`, backend.URL+"/logs")
-		case "/api/v2/workspaces/ws-test":
-			_, _ = fmt.Fprint(w, `{"data":{"type":"workspaces","id":"ws-test","attributes":{"name":"ws"},"relationships":{"organization":{"data":{"type":"organizations","id":"org"}}}}}`)
-		case "/api/v2/search/no-code-query/ncqry-test":
-			_, _ = fmt.Fprint(w, `{"data":{"id":"ncqry-test","attributes":{"no-code-query-providers":[{"namespace":"hashicorp","name":"aws","version":"6.66.0","no-code-query-resources":[{"body":{"resource_type":"aws_s3_buckets"}}]}]},"relationships":{"workspace":{"data":{"id":"ws-test"}}}}}`)
-		case "/logs":
-			found := strings.Replace(string(queryEvidenceFixture("0")), `"identity_version":0`, `"identity_version":0,"resource_object":{"tags":{"team":"search"}},"config":"resource \"aws_s3_bucket\" \"example\" { bucket = \"example\" }","import_config":"import { id = \"must-not-be-returned\" }"`, 1)
-			data := append([]byte("\x02Terraform query started\n"+`{"type":"provider_installation_start","provider":"aws"}`+"\n"), []byte(found)...)
-			data = append(data, 3)
-			offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-			if offset < len(data) {
-				_, _ = w.Write(data[offset:min(len(data), offset+limit)])
-			}
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer backend.Close()
-	client, err := tfe.NewClient(&tfe.Config{Address: backend.URL, Token: "test-token", HTTPClient: backend.Client()})
-	require.NoError(t, err)
-	result, err := getQuerySummaryWithClient(context.Background(), client, "  qry-test\t", QueryDiscoveryFilter{}, silentLogger())
-	require.NoError(t, err)
-	require.False(t, result.IsError, "tool content: %#v", result.Content)
-	summary, ok := result.StructuredContent.(*QueryDiscoverySummary)
-	require.True(t, ok)
-	require.True(t, summary.Selectable)
-	require.Equal(t, "qry-test", summary.QueryRunID)
-	require.Equal(t, "org", summary.SourceOrganizationName)
-	require.Len(t, summary.Lists, 1)
-	require.Regexp(t, `^qrm1-`, summary.Lists[0].Results[0].Marker)
-	require.True(t, summary.GenerateConfigOut)
-	require.True(t, summary.Lists[0].Results[0].ConfigurationGenerated)
-	require.Equal(t, map[string]any{"bucket": "example"}, summary.Lists[0].Results[0].ConfigurationAttributes)
-	text, ok := mcp.AsTextContent(result.Content[0])
-	require.True(t, ok)
-	require.Contains(t, text.Text, `"query_result_marker"`)
-	require.Contains(t, text.Text, `"configuration_generated":true`)
-	require.Contains(t, text.Text, `"configuration_attributes":{"bucket":"example"}`)
-	require.NotContains(t, text.Text, "resource_object")
-	require.NotContains(t, text.Text, `"configuration":`)
-	require.NotContains(t, text.Text, "must-not-be-returned")
-	require.NotContains(t, text.Text, "/logs")
 }

@@ -32,7 +32,6 @@ func startHTTPContainer(t *testing.T, port string) string {
 		"-e", "MCP_RATE_LIMIT_GLOBAL=50:100",
 		"-e", "MCP_RATE_LIMIT_SESSION=50:100",
 	}
-	args = append(args, sdkEnvArgs()...)
 	args = append(args, "-p", portMapping, "terraform-mcp-server:test-e2e")
 	cmd := exec.Command("docker", args...)
 
@@ -182,7 +181,6 @@ func startHTTPContainerWithCORS(
 		"-e", "MCP_CORS_MODE=" + mode,
 		"-e", "MCP_ALLOWED_ORIGINS=" + origins,
 	}
-	args = append(args, sdkEnvArgs()...)
 	args = append(args, "-p", portMapping, "terraform-mcp-server:test-e2e")
 	cmd := exec.Command("docker", args...)
 

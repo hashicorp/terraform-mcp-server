@@ -29,9 +29,7 @@ agreement before implementing it.
 | HCP Terraform or Terraform Enterprise | `pkg/mcp-official/tools/tfe/` |
 | Terraform Search | `pkg/mcp-official/tools/search/` |
 
-Use `github.com/modelcontextprotocol/go-sdk/mcp` for new tools. The Mark3Labs
-server is a temporary rollback path: do not add new behavior to it. Change it
-only for a focused compatibility fix approved by maintainers.
+Use `github.com/modelcontextprotocol/go-sdk/mcp` for new tools.
 
 Read a nearby tool and its test before adding files. Follow its naming,
 response, error, and registration patterns.

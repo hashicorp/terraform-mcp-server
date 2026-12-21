@@ -1,7 +1,7 @@
 // Copyright IBM Corp. 2025, 2026
 // SPDX-License-Identifier: MPL-2.0
 
-package mcpmark3labs
+package mcpofficial
 
 import (
 	"context"
@@ -18,6 +18,7 @@ import (
 	"github.com/hashicorp/terraform-mcp-server/pkg/client"
 	"github.com/hashicorp/terraform-mcp-server/pkg/toolsets"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/time/rate"
@@ -27,8 +28,7 @@ import (
 // limiter map, taking the same private mutex the middleware itself uses
 // (also read via reflection) so this doesn't race with concurrent
 // Allow/DeleteSession calls. It's only used to prove EndSessionHandler
-// actually released the per-session bucket - the same reflect+unsafe
-// technique already used by getServerHooksForTest in main_metrics_test.go.
+// actually released the per-session bucket.
 func hasSessionRateLimiter(t *testing.T, rl *client.RateLimitMiddleware, sessionID string) bool {
 	t.Helper()
 
@@ -51,13 +51,12 @@ func hasSessionRateLimiter(t *testing.T, rl *client.RateLimitMiddleware, session
 	return exists
 }
 
-// TestGetOfficialStreamableServer_SessionLifecycle proves the WithOnSession
-// wiring added in getOfficialStreamableServer replaces the mark3labs
-// OnRegisterSession/OnUnregisterSession hooks: connecting a client should
+// TestStreamableHandler_SessionLifecycle proves the WithSessionLifecycle
+// wiring in newStreamableHandler works over HTTP: connecting a client should
 // pre-warm its per-session HTTP client, and closing the client should
 // release it (and its rate-limit bucket) once the server observes the
 // disconnect.
-func TestGetOfficialStreamableServer_SessionLifecycle(t *testing.T) {
+func TestStreamableHandler_SessionLifecycle(t *testing.T) {
 	// starting a session builds its TFE client, which pings the API. without
 	// this it would ping app.terraform.io whenever there's a token in the env
 	// or the credentials file
@@ -69,11 +68,10 @@ func TestGetOfficialStreamableServer_SessionLifecycle(t *testing.T) {
 	t.Setenv("TFE_ADDRESS", tfe.URL)
 	t.Setenv("TFE_TOKEN", "test-token")
 
-	logger := metricsTestLogger()
+	logger := log.New()
 	rateLimiter := client.NewRateLimitMiddleware(client.DefaultRateLimitConfig(), logger)
 
-	handler := getOfficialStreamableServer(
-		context.Background(),
+	handler := newStreamableHandler(
 		0,     // heartbeatInterval
 		false, // isStateless
 		client.CORSConfig{Mode: "disabled"},

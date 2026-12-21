@@ -11,19 +11,10 @@ import (
 	"testing"
 
 	"github.com/hashicorp/go-tfe"
-	"github.com/hashicorp/terraform-mcp-server/pkg/client"
-	"github.com/mark3labs/mcp-go/mcp"
-	"github.com/mark3labs/mcp-go/server"
-	log "github.com/sirupsen/logrus"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func silentLogger() *log.Logger {
-	l := log.New()
-	l.SetLevel(log.PanicLevel)
-	return l
-}
 
 func newProviderListTFEClient(t *testing.T, server *httptest.Server) *tfe.Client {
 	t.Helper()
@@ -177,84 +168,6 @@ func splitKey(key string) [3]string {
 
 // ── listSupportedProviders ────────────────────────────────────────────────────
 
-func TestListSupportedProviders_ReturnsList(t *testing.T) {
-	providers := []providerEntry{
-		{Namespace: "hashicorp", Name: "aws", Version: "5.0.0"},
-		{Namespace: "hashicorp", Name: "google", Version: "4.0.0"},
-	}
-	s := newProviderListServer(providers, nil)
-	defer s.server.Close()
-
-	result, err := listSupportedProviders(context.Background(), newProviderListTFEClient(t, s.server), "", silentLogger())
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	require.Len(t, result.Content, 1)
-
-	tc, ok := mcp.AsTextContent(result.Content[0])
-	require.True(t, ok, "expected TextContent")
-	var out map[string]any
-	require.NoError(t, json.Unmarshal([]byte(tc.Text), &out))
-
-	supported := out["supported_providers"].([]any)
-	assert.Len(t, supported, 2)
-	assert.Equal(t, "hashicorp", supported[0].(map[string]any)["namespace"])
-	assert.Equal(t, "aws", supported[0].(map[string]any)["name"])
-}
-
-func TestListSupportedProviders_EmptyList(t *testing.T) {
-	s := newProviderListServer(nil, nil)
-	defer s.server.Close()
-
-	result, err := listSupportedProviders(context.Background(), newProviderListTFEClient(t, s.server), "", silentLogger())
-	require.NoError(t, err)
-	// Empty list → tool error result
-	assert.True(t, result.IsError)
-}
-
-func TestListSupportedProviders_PreservesAPIErrorDetails(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/vnd.api+json")
-		w.WriteHeader(http.StatusUnprocessableEntity)
-		_, _ = w.Write([]byte(`{"errors":[{"status":"422","title":"Invalid organization","detail":"Organization is not enabled for search"}]}`))
-	}))
-	defer srv.Close()
-
-	result, err := listSupportedProviders(context.Background(), newProviderListTFEClient(t, srv), "test-org", silentLogger())
-
-	require.NoError(t, err)
-	require.True(t, result.IsError)
-	tc, ok := mcp.AsTextContent(result.Content[0])
-	require.True(t, ok, "expected TextContent")
-	assert.Contains(t, tc.Text, "Invalid organization")
-	assert.Contains(t, tc.Text, "Organization is not enabled for search")
-}
-
-func TestListSupportedProviders_WithOrgFilter(t *testing.T) {
-	var capturedOrg string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		capturedOrg = r.URL.Query().Get("filter[organization][name]")
-		w.Header().Set("Content-Type", "application/vnd.api+json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"data": []any{
-				map[string]any{
-					"id":   "hashicorp/aws/5.0.0",
-					"type": "provider-versions",
-					"attributes": map[string]any{
-						"namespace": "hashicorp",
-						"name":      "aws",
-						"version":   "5.0.0",
-					},
-				},
-			},
-		})
-	}))
-	defer srv.Close()
-
-	_, err := listSupportedProviders(context.Background(), newProviderListTFEClient(t, srv), "example org&group=test", silentLogger())
-	require.NoError(t, err)
-	assert.Equal(t, "example org&group=test", capturedOrg)
-}
-
 // ── discoverProviderSelection ─────────────────────────────────────────────────
 
 func TestDiscoverProviderSelection_Found(t *testing.T) {
@@ -308,31 +221,6 @@ func TestDiscoverProviderSelection_NotFound(t *testing.T) {
 }
 
 // ── fetchProviderSchema ───────────────────────────────────────────────────────
-
-func TestFetchProviderSchema_Success(t *testing.T) {
-	schema := json.RawMessage(`{"aws_instance":{"block":{"attributes":{"id":{"type":"string"}}}}}`)
-	schemas := map[string]json.RawMessage{
-		"hashicorp/aws/5.0.0": schema,
-	}
-	s := newProviderListServer(nil, schemas)
-	defer s.server.Close()
-
-	result, err := fetchProviderSchema(context.Background(), newProviderListTFEClient(t, s.server), "", "hashicorp", "aws", "5.0.0", silentLogger())
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	assert.False(t, result.IsError)
-
-	tc, ok := mcp.AsTextContent(result.Content[0])
-	require.True(t, ok, "expected TextContent")
-	var out map[string]any
-	require.NoError(t, json.Unmarshal([]byte(tc.Text), &out))
-	assert.Equal(t, "hashicorp", out["namespace"])
-	assert.Equal(t, "aws", out["name"])
-	assert.Equal(t, "5.0.0", out["version"])
-	assert.NotNil(t, out["list_resource_schemas"])
-	assert.Contains(t, out["note"].(string), "generate_search_query_configuration")
-	assert.Contains(t, out["note"].(string), "exact resource type keys")
-}
 
 func TestProviderListFetchGenerateWithAtlasSchemaDetail(t *testing.T) {
 	const org, workspace = "test-org", "test-workspace"
@@ -413,13 +301,125 @@ func TestFetchProviderSchemaRejectsConflictingDetailMetadata(t *testing.T) {
 	}
 }
 
+// ── tool definition ───────────────────────────────────────────────────────────
+
+// ── toolErrorf ────────────────────────────────────────────────────────────────
+
+// ── URL building (splitKey helper) ───────────────────────────────────────────
+
+func TestSplitKey(t *testing.T) {
+	tests := []struct {
+		key      string
+		expected [3]string
+	}{
+		{"hashicorp/aws/5.0.0", [3]string{"hashicorp", "aws", "5.0.0"}},
+		{"ns/name/1.2.3", [3]string{"ns", "name", "1.2.3"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.key, func(t *testing.T) {
+			assert.Equal(t, tt.expected, splitKey(tt.key))
+		})
+	}
+}
+
+// Ported from the removed mark3labs wrapper tests; they now call the shared
+// ...Text functions that the official tools use.
+
+func TestListSupportedProviders_ReturnsList(t *testing.T) {
+	providers := []providerEntry{
+		{Namespace: "hashicorp", Name: "aws", Version: "5.0.0"},
+		{Namespace: "hashicorp", Name: "google", Version: "4.0.0"},
+	}
+	s := newProviderListServer(providers, nil)
+	defer s.server.Close()
+
+	text, err := listSupportedProvidersText(context.Background(), newProviderListTFEClient(t, s.server), "")
+	require.NoError(t, err)
+	var out map[string]any
+	require.NoError(t, json.Unmarshal([]byte(text), &out))
+
+	supported := out["supported_providers"].([]any)
+	assert.Len(t, supported, 2)
+	assert.Equal(t, "hashicorp", supported[0].(map[string]any)["namespace"])
+	assert.Equal(t, "aws", supported[0].(map[string]any)["name"])
+}
+
+func TestListSupportedProviders_EmptyList(t *testing.T) {
+	s := newProviderListServer(nil, nil)
+	defer s.server.Close()
+
+	_, err := listSupportedProvidersText(context.Background(), newProviderListTFEClient(t, s.server), "")
+	// Empty list is an error
+	require.Error(t, err)
+}
+
+func TestListSupportedProviders_PreservesAPIErrorDetails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.api+json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte(`{"errors":[{"status":"422","title":"Invalid organization","detail":"Organization is not enabled for search"}]}`))
+	}))
+	defer srv.Close()
+
+	_, err := listSupportedProvidersText(context.Background(), newProviderListTFEClient(t, srv), "test-org")
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Invalid organization")
+	assert.Contains(t, err.Error(), "Organization is not enabled for search")
+}
+
+func TestListSupportedProviders_WithOrgFilter(t *testing.T) {
+	var capturedOrg string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedOrg = r.URL.Query().Get("filter[organization][name]")
+		w.Header().Set("Content-Type", "application/vnd.api+json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []any{
+				map[string]any{
+					"id":   "hashicorp/aws/5.0.0",
+					"type": "provider-versions",
+					"attributes": map[string]any{
+						"namespace": "hashicorp",
+						"name":      "aws",
+						"version":   "5.0.0",
+					},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	_, err := listSupportedProvidersText(context.Background(), newProviderListTFEClient(t, srv), "example org&group=test")
+	require.NoError(t, err)
+	assert.Equal(t, "example org&group=test", capturedOrg)
+}
+
+func TestFetchProviderSchema_Success(t *testing.T) {
+	schema := json.RawMessage(`{"aws_instance":{"block":{"attributes":{"id":{"type":"string"}}}}}`)
+	schemas := map[string]json.RawMessage{
+		"hashicorp/aws/5.0.0": schema,
+	}
+	s := newProviderListServer(nil, schemas)
+	defer s.server.Close()
+
+	text, err := fetchProviderSchemaText(context.Background(), newProviderListTFEClient(t, s.server), "", "hashicorp", "aws", "5.0.0")
+	require.NoError(t, err)
+	var out map[string]any
+	require.NoError(t, json.Unmarshal([]byte(text), &out))
+	assert.Equal(t, "hashicorp", out["namespace"])
+	assert.Equal(t, "aws", out["name"])
+	assert.Equal(t, "5.0.0", out["version"])
+	assert.NotNil(t, out["list_resource_schemas"])
+	assert.Contains(t, out["note"].(string), "generate_search_query_configuration")
+	assert.Contains(t, out["note"].(string), "exact resource type keys")
+}
+
 func TestFetchProviderSchema_NotInCatalog(t *testing.T) {
 	s := newProviderListServer(nil, map[string]json.RawMessage{})
 	defer s.server.Close()
 
-	result, err := fetchProviderSchema(context.Background(), newProviderListTFEClient(t, s.server), "", "hashicorp", "aws", "5.0.0", silentLogger())
-	require.NoError(t, err)
-	assert.True(t, result.IsError)
+	_, err := fetchProviderSchemaText(context.Background(), newProviderListTFEClient(t, s.server), "", "hashicorp", "aws", "5.0.0")
+	require.Error(t, err)
 }
 
 func TestFetchProviderSchema_PreservesAPIErrorDetails(t *testing.T) {
@@ -430,14 +430,11 @@ func TestFetchProviderSchema_PreservesAPIErrorDetails(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	result, err := fetchProviderSchema(context.Background(), newProviderListTFEClient(t, srv), "test-org", "hashicorp", "aws", "5.0.0", silentLogger())
+	_, err := fetchProviderSchemaText(context.Background(), newProviderListTFEClient(t, srv), "test-org", "hashicorp", "aws", "5.0.0")
 
-	require.NoError(t, err)
-	require.True(t, result.IsError)
-	tc, ok := mcp.AsTextContent(result.Content[0])
-	require.True(t, ok, "expected TextContent")
-	assert.Contains(t, tc.Text, "Invalid provider version")
-	assert.Contains(t, tc.Text, "The requested version has no search schema")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Invalid provider version")
+	assert.Contains(t, err.Error(), "The requested version has no search schema")
 }
 
 func TestFetchProviderSchema_NilListResourceSchemas(t *testing.T) {
@@ -448,12 +445,9 @@ func TestFetchProviderSchema_NilListResourceSchemas(t *testing.T) {
 	s := newProviderListServer(nil, schemas)
 	defer s.server.Close()
 
-	result, err := fetchProviderSchema(context.Background(), newProviderListTFEClient(t, s.server), "", "hashicorp", "aws", "5.0.0", silentLogger())
-	require.NoError(t, err)
-	assert.True(t, result.IsError)
-	tc, ok := mcp.AsTextContent(result.Content[0])
-	require.True(t, ok, "expected TextContent")
-	assert.Contains(t, tc.Text, "no list_resource_schemas")
+	_, err := fetchProviderSchemaText(context.Background(), newProviderListTFEClient(t, s.server), "", "hashicorp", "aws", "5.0.0")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no list_resource_schemas")
 }
 
 func TestFetchProviderSchema_WithOrgFilter(t *testing.T) {
@@ -485,165 +479,7 @@ func TestFetchProviderSchema_WithOrgFilter(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, _ = fetchProviderSchema(context.Background(), newProviderListTFEClient(t, srv), "example org&group=test", "example/namespace", "test provider", "1.0/test", silentLogger())
+	_, _ = fetchProviderSchemaText(context.Background(), newProviderListTFEClient(t, srv), "example org&group=test", "example/namespace", "test provider", "1.0/test")
 	assert.Equal(t, "example org&group=test", capturedOrg)
 	assert.Equal(t, "/api/v2/search/provider-versions/example%2Fnamespace/test%20provider/1.0%2Ftest", capturedPath)
-}
-
-// ── tool definition ───────────────────────────────────────────────────────────
-
-func TestProviderListSchemaList_ToolDefinition(t *testing.T) {
-	logger := silentLogger()
-	tool := ProviderListSchemaList(logger)
-
-	assert.Equal(t, "get_search_list_resource_schemas", tool.Tool.Name)
-	assert.NotEmpty(t, tool.Tool.Description)
-	assert.NotNil(t, tool.Handler)
-
-	// Annotations
-	require.NotNil(t, tool.Tool.Annotations.ReadOnlyHint)
-	assert.True(t, *tool.Tool.Annotations.ReadOnlyHint)
-	require.NotNil(t, tool.Tool.Annotations.DestructiveHint)
-	assert.False(t, *tool.Tool.Annotations.DestructiveHint)
-	require.NotNil(t, tool.Tool.Annotations.OpenWorldHint)
-	assert.True(t, *tool.Tool.Annotations.OpenWorldHint)
-
-	// Parameters
-	props := tool.Tool.InputSchema.Properties
-	assert.Contains(t, props, "provider_namespace")
-	assert.Contains(t, props, "provider_name")
-	assert.NotContains(t, props, "provider_version")
-	assert.Contains(t, props, ScopeOrganizationInput)
-	assert.NotContains(t, props, "organization_name")
-	assert.Contains(t, props, "workspace_name")
-	assert.NotContains(t, tool.Tool.InputSchema.Required, ScopeOrganizationInput)
-	assert.NotContains(t, tool.Tool.InputSchema.Required, "workspace_name")
-	assert.Contains(t, tool.Tool.Description, "TF_MCP_QUERY_WORKSPACE")
-	assert.Contains(t, tool.Tool.Description, "requires confirmation")
-	assert.NotContains(t, tool.Tool.Description, "\t")
-	assert.NotContains(t, props[ScopeOrganizationInput].(map[string]any), "default")
-	assert.NotContains(t, props["workspace_name"].(map[string]any), "default")
-	assert.Contains(t, tool.Tool.Description, "provider version comes from the catalog")
-	assert.Contains(t, tool.Tool.Description, "does not establish")
-}
-
-func TestProviderListSchemaList_RequestsMissingScopeBeforeRequest(t *testing.T) {
-	for _, name := range []string{"TF_CLOUD_ORGANIZATION", "TF_MCP_QUERY_WORKSPACE", "TF_WORKSPACE"} {
-		t.Setenv(name, "")
-	}
-	result, err := providerListSchemaListHandler(context.Background(), mcp.CallToolRequest{}, silentLogger())
-
-	require.NoError(t, err)
-	require.False(t, result.IsError)
-	tc, ok := mcp.AsTextContent(result.Content[0])
-	require.True(t, ok, "expected TextContent")
-	assert.Contains(t, tc.Text, `"status":"input_required"`)
-	assert.Contains(t, tc.Text, `"missing_inputs":["terraform_org_name","workspace_name"]`)
-}
-
-func TestProviderListSchemaList_ValidatesWorkspaceBeforeProviderRequest(t *testing.T) {
-	tests := []struct {
-		name              string
-		workspaceStatus   int
-		wantProviderCalls int
-		wantError         string
-	}{
-		{
-			name:              "valid workspace proceeds to provider endpoint",
-			workspaceStatus:   http.StatusOK,
-			wantProviderCalls: 1,
-		},
-		{
-			name:            "failed workspace read stops before provider endpoint",
-			workspaceStatus: http.StatusNotFound,
-			wantError:       "provider_data_unavailable",
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			providerCalls := 0
-			tfeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/vnd.api+json")
-				switch r.URL.Path {
-				case "/api/v2/organizations/test-org/workspaces/test-workspace":
-					w.WriteHeader(test.workspaceStatus)
-					if test.workspaceStatus == http.StatusOK {
-						_, _ = w.Write([]byte(`{"data":{"id":"ws-test","type":"workspaces","attributes":{"name":"test-workspace"}}}`))
-					} else {
-						_, _ = w.Write([]byte(`{"errors":[{"status":"404","title":"not found"}]}`))
-					}
-				case "/api/v2/search/provider-versions":
-					providerCalls++
-					_, _ = w.Write([]byte(`{"data":[{"id":"hashicorp/aws/5.0.0","type":"provider-versions","attributes":{"namespace":"hashicorp","name":"aws","version":"5.0.0"}}]}`))
-				default:
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
-			defer tfeServer.Close()
-
-			const token = "test-token"
-			sessionID := t.Name()
-			_, err := client.NewTfeClient(sessionID, tfeServer.URL, false, token, "", silentLogger())
-			require.NoError(t, err)
-			t.Cleanup(func() { client.DeleteTfeClient(sessionID) })
-			t.Setenv(client.TerraformToken, token)
-
-			mcpServer := new(server.MCPServer)
-			ctx := mcpServer.WithContext(context.Background(), server.NewInProcessSession(sessionID, nil))
-			request := mcp.CallToolRequest{Params: mcp.CallToolParams{Arguments: map[string]any{
-				ScopeOrganizationInput: "test-org",
-				ScopeWorkspaceInput:    "test-workspace",
-			}}}
-
-			result, err := providerListSchemaListHandler(ctx, request, silentLogger())
-
-			require.NoError(t, err)
-			require.NotNil(t, result)
-			assert.Equal(t, test.wantProviderCalls, providerCalls)
-			if test.wantError == "" {
-				assert.False(t, result.IsError)
-			} else {
-				require.True(t, result.IsError)
-				tc, ok := mcp.AsTextContent(result.Content[0])
-				require.True(t, ok, "expected TextContent")
-				assert.Contains(t, tc.Text, test.wantError)
-			}
-		})
-	}
-}
-
-// ── toolErrorf ────────────────────────────────────────────────────────────────
-
-func TestToolErrorf(t *testing.T) {
-	result, err := toolErrorf(silentLogger(), "test_tool", "something went wrong: %v", "boom")
-	require.NoError(t, err)
-	require.NotNil(t, result)
-	assert.True(t, result.IsError)
-	tc, ok := mcp.AsTextContent(result.Content[0])
-	require.True(t, ok, "expected TextContent")
-	assert.Equal(t, "something went wrong: boom", tc.Text)
-}
-
-func TestToolErrorf_NilLogger(t *testing.T) {
-	result, err := toolErrorf(nil, "test_tool", "msg")
-	require.NoError(t, err)
-	assert.True(t, result.IsError)
-}
-
-// ── URL building (splitKey helper) ───────────────────────────────────────────
-
-func TestSplitKey(t *testing.T) {
-	tests := []struct {
-		key      string
-		expected [3]string
-	}{
-		{"hashicorp/aws/5.0.0", [3]string{"hashicorp", "aws", "5.0.0"}},
-		{"ns/name/1.2.3", [3]string{"ns", "name", "1.2.3"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.key, func(t *testing.T) {
-			assert.Equal(t, tt.expected, splitKey(tt.key))
-		})
-	}
 }

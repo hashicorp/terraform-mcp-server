@@ -13,7 +13,7 @@ import (
 
 // GetTfeClient returns the session-scoped TFE client for sessionID. Caching,
 // token-rotation handling, and the stateless bypass all live in pkg/client
-// so both the mark3labs and official-SDK transports share one cache and one contextKey type
+// so every transport shares one cache and one contextKey type
 func GetTfeClient(ctx context.Context, sessionID string) (*tfe.Client, error) {
 	return tfeclient.GetTfeClientForSession(ctx, sessionID, log.StandardLogger())
 }

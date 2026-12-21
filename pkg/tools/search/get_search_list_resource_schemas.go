@@ -13,82 +13,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/go-tfe"
-	"github.com/hashicorp/terraform-mcp-server/pkg/client"
-	"github.com/mark3labs/mcp-go/mcp"
-	"github.com/mark3labs/mcp-go/server"
-	log "github.com/sirupsen/logrus"
 )
-
-// ProviderListSchemaList returns the MCP tool that fetches list_resource_schemas
-// from the HCP Terraform no-code stub endpoint and returns the raw schema blob
-// ready to pass directly into generate_search_query_configuration.
-//
-// Endpoints used:
-//
-//	GET /api/v2/search/provider-versions
-//	    → list of search-compatible providers (namespace, name, version)
-//
-//	GET /api/v2/search/provider-versions/:namespace/:name/:version
-//	    → full schema for that provider, including list_resource_schemas
-//
-// When the caller supplies namespace + name, the tool
-// fetches the schema for that specific provider directly.
-// When neither is supplied, it lists all supported providers for the required
-// organization context so the agent can pick one and call the tool again.
-func ProviderListSchemaList(logger *log.Logger) server.ServerTool {
-	return server.ServerTool{
-		Tool: mcp.NewTool("get_search_list_resource_schemas",
-			mcp.WithDescription(providerListSchemaListDescription),
-			mcp.WithTitleAnnotation("Fetch list_resource_schemas for a search-compatible provider"),
-			mcp.WithOpenWorldHintAnnotation(true),
-			mcp.WithReadOnlyHintAnnotation(true),
-			mcp.WithDestructiveHintAnnotation(false),
-			mcp.WithString("provider_namespace",
-				mcp.Description(
-					"Provider namespace, e.g. \"hashicorp\". "+
-						"Required together with provider_name to fetch a schema directly. "+
-						"When omitted (along with provider_name) the tool lists all supported providers instead.",
-				),
-			),
-			mcp.WithString("provider_name",
-				mcp.Description(
-					"Short provider name, e.g. \"aws\", \"azurerm\", \"google\". "+
-						"Required together with provider_namespace to fetch a schema directly.",
-				),
-			),
-			mcp.WithString(ScopeOrganizationInput, mcp.Description(QueryOrganizationDescription)),
-			mcp.WithString("workspace_name", mcp.Description(QueryWorkspaceDescription)),
-			mcp.WithSchemaAdditionalProperties(false),
-		),
-		Handler: func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return providerListSchemaListHandler(ctx, request, logger)
-		},
-	}
-}
-
-func providerListSchemaListHandler(ctx context.Context, request mcp.CallToolRequest, logger *log.Logger) (*mcp.CallToolResult, error) {
-	providerNamespace := strings.TrimSpace(request.GetString("provider_namespace", ""))
-	providerName := strings.TrimSpace(strings.ToLower(request.GetString("provider_name", "")))
-	scope, interactionResult := resolveMark3LabsScope(ctx, ResolveSearchScope(request.GetString(ScopeOrganizationInput, ""), request.GetString(ScopeWorkspaceInput, "")), QuerySourceScope)
-	if interactionResult != nil {
-		return interactionResult, nil
-	}
-	orgName, workspaceName := scope.Organization.Value, scope.Workspace.Value
-
-	tfeClient, err := client.GetTfeClientFromContext(ctx, logger)
-	if err != nil {
-		return toolErrorf(logger, "get_search_list_resource_schemas", "%v", TerraformClientUnavailableError(err))
-	}
-	return providerListSchemaListWithClient(ctx, tfeClient, orgName, workspaceName, providerNamespace, providerName, logger)
-}
-
-func providerListSchemaListWithClient(ctx context.Context, tfeClient *tfe.Client, orgName, workspaceName, providerNamespace, providerName string, logger *log.Logger) (*mcp.CallToolResult, error) {
-	text, err := ProviderListSchemaListText(ctx, tfeClient, orgName, workspaceName, providerNamespace, providerName)
-	if err != nil {
-		return toolErrorf(logger, "get_search_list_resource_schemas", "%v", ProviderDataUnavailableError(err))
-	}
-	return mcp.NewToolResultText(text), nil
-}
 
 // ProviderListSchemaListText checks the workspace and reads an organization-scoped catalog.
 // It returns plain text/error so neither MCP transport needs to translate the other's result type.
@@ -174,14 +99,6 @@ type noCodeProviderSchemaResponse struct {
 	} `json:"data"`
 }
 
-func listSupportedProviders(ctx context.Context, tfeClient *tfe.Client, orgName string, logger *log.Logger) (*mcp.CallToolResult, error) {
-	text, err := listSupportedProvidersText(ctx, tfeClient, orgName)
-	if err != nil {
-		return toolErrorf(logger, "get_search_list_resource_schemas", "%v", err)
-	}
-	return mcp.NewToolResultText(text), nil
-}
-
 func listSupportedProvidersText(ctx context.Context, tfeClient *tfe.Client, orgName string) (string, error) {
 	resp, err := readProviderVersions(ctx, tfeClient, orgName)
 	if err != nil {
@@ -253,14 +170,6 @@ func discoverProviderSelection(ctx context.Context, tfeClient *tfe.Client, orgNa
 }
 
 // ── fetch schema for a specific provider ──────────────────────────────────────
-
-func fetchProviderSchema(ctx context.Context, tfeClient *tfe.Client, orgName, namespace, name, version string, logger *log.Logger) (*mcp.CallToolResult, error) {
-	text, err := fetchProviderSchemaText(ctx, tfeClient, orgName, namespace, name, version)
-	if err != nil {
-		return toolErrorf(logger, "get_search_list_resource_schemas", "%v", err)
-	}
-	return mcp.NewToolResultText(text), nil
-}
 
 func fetchProviderSchemaText(ctx context.Context, tfeClient *tfe.Client, orgName, namespace, name, version string) (string, error) {
 	requestPath := fmt.Sprintf("search/provider-versions/%s/%s/%s",

@@ -15,7 +15,6 @@ import (
 	"github.com/hashicorp/go-tfe"
 	"github.com/hashicorp/terraform-mcp-server/pkg/utils"
 	"github.com/hashicorp/terraform-mcp-server/version"
-	"github.com/mark3labs/mcp-go/server"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -169,20 +168,10 @@ func DeleteTfeClient(sessionId string) {
 	activeTfeClients.Delete(sessionId)
 }
 
-// GetTfeClientFromContext extracts TFE client from the MCP context
-func GetTfeClientFromContext(ctx context.Context, logger *log.Logger) (*tfe.Client, error) {
-	session := server.ClientSessionFromContext(ctx)
-	if session == nil {
-		return nil, fmt.Errorf("No active session found")
-	}
-	return GetTfeClientForSession(ctx, session.SessionID(), logger)
-}
-
-// GetTfeClientForSession allows both transports (mark3labs' server.ClientSession and the official
-// go-sdk's *mcp.ServerSession) supply their own session ID. The actual
-// address/token/skip-TLS-verify lookups still happen against ctx, using
+// GetTfeClientForSession lets each transport supply its own session ID. The
+// actual address/token/skip-TLS-verify lookups still happen against ctx, using
 // this package's contextKey type - the same type TerraformContextMiddleware
-// writes into ctx, so both transports have the same per-request values
+// writes into ctx, so every transport has the same per-request values
 func GetTfeClientForSession(ctx context.Context, sessionID string, logger *log.Logger) (*tfe.Client, error) {
 	terraformAddress := terraformAddressForRequest(ctx)
 	terraformToken, err := terraformTokenForRequest(ctx, terraformAddress, logger)

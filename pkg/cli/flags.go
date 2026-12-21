@@ -12,7 +12,6 @@ import (
 
 	"github.com/hashicorp/terraform-mcp-server/pkg/client"
 	"github.com/hashicorp/terraform-mcp-server/pkg/logging"
-	mcpmark3labs "github.com/hashicorp/terraform-mcp-server/pkg/mcp-mark3labs"
 	mcpofficial "github.com/hashicorp/terraform-mcp-server/pkg/mcp-official"
 	"github.com/hashicorp/terraform-mcp-server/pkg/otelmetrics"
 	"github.com/hashicorp/terraform-mcp-server/pkg/profiling"
@@ -105,19 +104,9 @@ func runDefaultCommand(cmd *cobra.Command, _ []string) {
 	// Get toolsets from the command that was passed in
 	filter := getToolsetsFromCmd(cmd, logger)
 
-	if err := runStdioServer(logger, filter); err != nil {
+	if err := mcpofficial.RunStdioServer(logger, filter); err != nil {
 		stdlog.Fatal("failed to run stdio server:", err)
 	}
-}
-
-// runStdioServer starts the stdio server. The official go-sdk server is the
-// default, TF_X_OFFICIAL_SDK_ENABLED=false falls back to mark3labs
-func runStdioServer(logger *log.Logger, filter toolsets.ToolFilter) error {
-	if !mcpofficial.Enabled() {
-		logger.Warnf("%s is false, running the legacy mark3labs stdio server. This fallback will be removed in a future release.", mcpofficial.EnvEnabled)
-		return mcpmark3labs.RunStdioServer(logger, filter)
-	}
-	return mcpofficial.RunStdioServer(logger, filter)
 }
 
 // Run is the terraform-mcp-server entrypoint: it resolves logging, decides
@@ -150,7 +139,7 @@ func Run() {
 		if err != nil {
 			stdlog.Fatal(err)
 		}
-		if err := mcpmark3labs.RunHTTPServer(logger, host, port, endpointPath, heartbeatInterval, filter, metricsConfig, organizationAllowlist, rootCmd); err != nil {
+		if err := mcpofficial.RunHTTPServer(logger, host, port, endpointPath, heartbeatInterval, filter, metricsConfig, organizationAllowlist, rootCmd); err != nil {
 			stdlog.Fatal("failed to run StreamableHTTP server:", err)
 		}
 		return

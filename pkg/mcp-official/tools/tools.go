@@ -15,11 +15,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// officialFactories has one entry per tool actually ported to the official
-// go-sdk so far. mcp.AddTool is generic per tool (different Arguments/Result
-// types), so each entry is a closure that calls it directly rather than a
-// plain map[string]func(*log.Logger) server.ServerTool like the mark3labs
-// side uses. Tools that log, take the server's logger from RegisterTools.
+// officialFactories has one entry per tool. mcp.AddTool is generic per tool
+// (different Arguments/Result types), so each entry is a closure that calls it
+// directly. Tools that log, take the server's logger from RegisterTools.
 
 var officialFactories = map[string]func(svr *mcp.Server, logger *slog.Logger){
 	// Add entries here as each tool gets ported to the official go-sdk

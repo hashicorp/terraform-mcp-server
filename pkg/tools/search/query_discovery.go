@@ -235,29 +235,6 @@ func readQueryDiscoveryProvenance(ctx context.Context, c *tfe.Client, queryID st
 	return prov, nil
 }
 
-func readQueryDiscovery(ctx context.Context, c *tfe.Client, queryID string) (*queryDiscoveryProvenance, *queryEvidence, error) {
-	prov, err := readQueryDiscoveryProvenance(ctx, c, queryID)
-	if err != nil {
-		return prov, nil, err
-	}
-	evidence, err := readQueryEvidence(ctx, c, queryID, prov)
-	if err != nil {
-		return prov, nil, err
-	}
-	return prov, evidence, nil
-}
-
-// readQueryEvidence reads and validates a QueryRun log using already-verified
-// backend provenance. Callers that have resolved provenance should reuse it
-// rather than repeat the QueryRun, workspace, and stored-query reads.
-func readQueryEvidence(ctx context.Context, c *tfe.Client, queryID string, prov *queryDiscoveryProvenance) (*queryEvidence, error) {
-	collector := newAllQueryEvidenceCollector()
-	if err := readQueryEvidenceWithCollector(ctx, c, queryID, prov, collector); err != nil {
-		return nil, err
-	}
-	return collector.evidence, nil
-}
-
 type generatedConfigurationEvidenceCollector struct {
 	generateConfigOut bool
 	next              queryEvidenceCollector

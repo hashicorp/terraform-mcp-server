@@ -61,7 +61,7 @@ func RunStdioServer(logger *log.Logger, filter toolsets.ToolFilter) error {
 	_, _ = fmt.Fprintf(os.Stderr, "Terraform MCP Server (go-sdk) running on stdio\n")
 
 	// Run blocks until the client disconnects or ctx is cancelled. A client
-	// closing stdin (EOF) is a normal shutdown, same as the mark3labs server.
+	// closing stdin (EOF) is a normal shutdown.
 	if err := srv.Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil && !isCleanShutdown(err) {
 		return fmt.Errorf("error running server: %w", err)
 	}
@@ -74,7 +74,7 @@ const codeServerClosing = -32004
 
 // isCleanShutdown reports whether err from Run just means the client went
 // away. A client closing stdin is EOF, or "server is closing" when a request
-// was still in flight. mark3labs treats both as a normal exit.
+// was still in flight. Both are a normal exit.
 func isCleanShutdown(err error) bool {
 	if errors.Is(err, io.EOF) {
 		return true

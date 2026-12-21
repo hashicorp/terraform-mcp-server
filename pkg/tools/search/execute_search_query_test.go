@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/go-tfe"
-	"github.com/mark3labs/mcp-go/mcp"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -33,38 +33,6 @@ const validExecuteQueryConfiguration = `{
     }]
   }]
 }`
-
-func TestExecuteQueryDefinition(t *testing.T) {
-	tool := ExecuteQuery(silentLogger())
-
-	assert.Equal(t, "execute_search_query", tool.Tool.Name)
-	assert.NotContains(t, tool.Tool.InputSchema.Required, ScopeOrganizationInput)
-	assert.Contains(t, tool.Tool.InputSchema.Properties, ScopeOrganizationInput)
-	assert.NotContains(t, tool.Tool.InputSchema.Properties, "organization_name")
-	assert.NotContains(t, tool.Tool.InputSchema.Required, "workspace_name")
-	assert.Contains(t, tool.Tool.Description, "requests confirmation")
-	assert.NotContains(t, tool.Tool.InputSchema.Properties, "workspace_id")
-	assert.Contains(t, tool.Tool.InputSchema.Required, "query_configuration")
-	require.NotNil(t, tool.Tool.Annotations.ReadOnlyHint)
-	assert.False(t, *tool.Tool.Annotations.ReadOnlyHint)
-	require.NotNil(t, tool.Tool.Annotations.DestructiveHint)
-	assert.False(t, *tool.Tool.Annotations.DestructiveHint)
-	require.NotNil(t, tool.Tool.Annotations.OpenWorldHint)
-	assert.True(t, *tool.Tool.Annotations.OpenWorldHint)
-	assert.Contains(t, tool.Tool.Description, "get_search_list_resource_schemas")
-	assert.Contains(t, tool.Tool.Description, "generate_search_query_configuration")
-	assert.Contains(t, tool.Tool.Description, "get_search_query_status")
-	assert.Contains(t, tool.Tool.Description, "exact list_resource_schemas key")
-	assert.Contains(t, tool.Tool.Description, "ordinary managed-resource name")
-	assert.Contains(t, tool.Tool.Description, "confirm the source organization/workspace")
-	assert.Contains(t, tool.Tool.Description, "terraform_org_name")
-	assert.Contains(t, tool.Tool.Description, "wait for")
-	assert.Contains(t, tool.Tool.Description, "approval")
-	assert.Contains(t, tool.Tool.Description, "obtain approval again")
-	assert.Contains(t, tool.Tool.Description, "reconcile")
-	assert.Contains(t, tool.Tool.Description, "do not blindly execute")
-	assert.Contains(t, tool.Tool.OutputSchema.Required, "query_run_id")
-}
 
 func TestParseExecuteQueryConfiguration(t *testing.T) {
 	configuration, err := parseExecuteQueryConfiguration(validExecuteQueryConfiguration)
@@ -232,31 +200,4 @@ func TestSubmitQueryWorkspaceErrorDoesNotExposeBackendBody(t *testing.T) {
 	_, err = SubmitQuery(context.Background(), client, "org", "ws", validExecuteQueryConfiguration)
 	require.ErrorContains(t, err, "unable to read source workspace")
 	assert.NotContains(t, err.Error(), sentinel)
-}
-
-func TestLegacyExecuteQueryStructuredProjection(t *testing.T) {
-	const sentinel = "https://archivist.example/signed?secret=sentinel"
-	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/vnd.api+json")
-		switch r.URL.Path {
-		case "/api/v2/ping":
-			w.WriteHeader(http.StatusOK)
-		case "/api/v2/organizations/org/workspaces/ws":
-			_, _ = w.Write([]byte(`{"data":{"type":"workspaces","id":"ws-test","attributes":{"name":"ws"}}}`))
-		default:
-			w.WriteHeader(http.StatusCreated)
-			_, _ = fmt.Fprint(w, `{"data":{"url":"`+sentinel+`","relationships":{"latest-query-run":{"data":{"id":"qry-test"}}}}}`)
-		}
-	}))
-	defer backend.Close()
-	client, err := tfe.NewClient(&tfe.Config{Address: backend.URL, Token: "test-token", HTTPClient: backend.Client()})
-	require.NoError(t, err)
-	result, err := executeQueryWithClient(context.Background(), client, "org", "ws", validExecuteQueryConfiguration, silentLogger())
-	require.NoError(t, err)
-	require.False(t, result.IsError)
-	text, ok := mcp.AsTextContent(result.Content[0])
-	require.True(t, ok)
-	assert.JSONEq(t, `{"query_run_id":"qry-test"}`, text.Text)
-	assert.Equal(t, "qry-test", result.StructuredContent.(*ExecuteQueryResponse).QueryRunID)
-	assert.NotContains(t, fmt.Sprint(result), sentinel)
 }

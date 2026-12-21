@@ -1,9 +1,9 @@
 # Contributing to Terraform MCP Server
 
 > [!IMPORTANT]
-> **Pre-refactor guidance:** The official MCP Go SDK server is now the default,
-> but the legacy rollback path remains while the planned 2.0 refactor is
-> pending. Paths, commands, and environment variables may change. Review the
+> **Pre-refactor guidance:** The server runs on the official MCP Go SDK, and
+> the planned 2.0 refactor is pending. Paths, commands, and environment
+> variables may change. Review the
 > [refactoring plan](https://github.com/hashicorp/proj-terraform-mcp-server/pull/3)
 > and open pull requests before starting.
 >
@@ -53,7 +53,6 @@ endpoint alone is not a sufficient reason to add a tool.
 
 The following are out of scope:
 
-- New tools using the legacy Mark3Labs SDK
 - Thin API wrappers without a clear agent workflow
 - Unrelated refactoring mixed into a feature or bug fix
 - HCP Terraform or Terraform Enterprise product support requests
@@ -218,7 +217,6 @@ surrounding repository code.
 
 - Format changed Go files with `gofmt`.
 - Use `github.com/modelcontextprotocol/go-sdk/mcp` for new MCP functionality.
-- Do not add new functionality under `pkg/tools/` or `pkg/mcp-mark3labs/`.
 - Reuse the clients, sessions, middleware, and pagination already in the
   repository.
 - Validate untrusted input before calling external services.
@@ -257,7 +255,6 @@ review.
 | Change | Command |
 | --- | --- |
 | Official SDK Registry or transport behavior | `make test-e2e` |
-| Legacy rollback compatibility | `make test-e2e-legacy` |
 | HCP Terraform tool behavior | `make test-hcpt RUN=TestName` |
 | Docker image | `make docker-build` |
 | Helm chart | `helm lint helm/terraform-mcp-server` |

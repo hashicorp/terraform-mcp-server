@@ -4,16 +4,11 @@
 package search
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
 	"strings"
-
-	"github.com/mark3labs/mcp-go/mcp"
-	"github.com/mark3labs/mcp-go/server"
-	log "github.com/sirupsen/logrus"
 )
 
 // listResourceSchemaFile is the top-level shape of a provider schema snapshot
@@ -73,92 +68,6 @@ type listResourceAttribute struct {
 // mdLinkRe strips markdown hyperlinks, keeping the link text.
 // e.g. "[AWS docs](https://example.com)" → "AWS docs"
 var mdLinkRe = regexp.MustCompile(`\[([^\]]+)\]\([^)]*\)`)
-
-// GenerateQueryConfiguration returns the MCP tool that accepts a
-// list_resource_schemas JSON blob and emits structured instructions plus an
-// annotated scaffold the agent can use to build a No-Code Query Config payload.
-func GenerateQueryConfiguration(logger *log.Logger) server.ServerTool {
-	return server.ServerTool{
-		Tool: mcp.NewTool("generate_search_query_configuration",
-			mcp.WithDescription(generateQueryConfigDescription),
-			mcp.WithTitleAnnotation("Generate a No-Code Query Configuration from a list_resource_schemas schema"),
-			mcp.WithOpenWorldHintAnnotation(false),
-			mcp.WithReadOnlyHintAnnotation(true),
-			mcp.WithDestructiveHintAnnotation(false),
-			mcp.WithString("list_resource_schemas",
-				mcp.Required(),
-				mcp.Description(
-					"The list_resource_schemas JSON object for a single provider version. "+
-						"This is the value returned by the `get_search_list_resource_schemas` tool, "+
-						"or the value of the `list_resource_schemas` key in a provider schema "+
-						"snapshot produced by `terraform providers schema -json`. "+
-						"The value must be a JSON object whose keys are resource type names "+
-						"(e.g. \"aws_instance\") and whose values are schema blocks containing "+
-						"an `attributes` map and optionally a `block_types` map.",
-				),
-			),
-			mcp.WithString("provider_name",
-				mcp.Required(),
-				mcp.Description(
-					"Short provider name used as the `provider` value in generated list blocks. "+
-						"Examples: \"aws\", \"azurerm\", \"google\".",
-				),
-			),
-			mcp.WithString("provider_namespace",
-				mcp.Required(),
-				mcp.Description(
-					"Provider namespace. Examples: \"hashicorp\", \"Azure\", \"juju\".",
-				),
-			),
-			mcp.WithString("provider_version",
-				mcp.Required(),
-				mcp.Description("Exact provider version returned by get_search_list_resource_schemas. Do not infer or substitute a version."),
-			),
-			mcp.WithString("resource_types",
-				mcp.Description(
-					"Optional comma-separated list of resource type names to include in the "+
-						"output. Every name must be an exact key from list_resource_schemas; "+
-						"do not infer names from ordinary managed resources. "+
-						"When omitted all resource types in the schema are described.",
-				),
-			),
-		),
-		Handler: func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return generateQueryConfigurationHandler(ctx, request, logger)
-		},
-	}
-}
-
-func generateQueryConfigurationHandler(_ context.Context, request mcp.CallToolRequest, logger *log.Logger) (*mcp.CallToolResult, error) {
-	// ── 1. Parse inputs ───────────────────────────────────────────────────────
-	rawSchema, err := request.RequireString("list_resource_schemas")
-	if err != nil || rawSchema == "" {
-		return toolErrorf(logger, "generate_search_query_configuration", "missing required input: list_resource_schemas")
-	}
-
-	providerName, err := request.RequireString("provider_name")
-	if err != nil || providerName == "" {
-		return toolErrorf(logger, "generate_search_query_configuration", "missing required input: provider_name")
-	}
-	providerName = strings.ToLower(providerName)
-
-	providerNamespace, err := request.RequireString("provider_namespace")
-	if err != nil || providerNamespace == "" {
-		return toolErrorf(logger, "generate_search_query_configuration", "missing required input: provider_namespace")
-	}
-
-	providerVersion, err := request.RequireString("provider_version")
-	if err != nil || providerVersion == "" {
-		return toolErrorf(logger, "generate_search_query_configuration", "missing required input: provider_version")
-	}
-
-	resourceTypesFlag := request.GetString("resource_types", "")
-	result, err := GenerateQueryConfigurationText(rawSchema, providerName, providerNamespace, providerVersion, resourceTypesFlag)
-	if err != nil {
-		return toolErrorf(logger, "generate_search_query_configuration", "%v", err)
-	}
-	return mcp.NewToolResultText(result), nil
-}
 
 // GenerateQueryConfigurationText builds the same guide for both MCP transports.
 func GenerateQueryConfigurationText(rawSchema, providerName, providerNamespace, providerVersion, resourceTypesFlag string) (string, error) {

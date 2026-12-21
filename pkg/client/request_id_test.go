@@ -4,7 +4,6 @@
 package client
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -12,7 +11,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/mark3labs/mcp-go/mcp"
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -174,42 +172,4 @@ func TestRequestIDSentToTerraform(t *testing.T) {
 	defer mu.Unlock()
 	assert.NotEmpty(t, upstreamID)
 	assert.Equal(t, rr.Header().Get(RequestIDHeader), upstreamID)
-}
-
-func TestToolLoggingMiddlewareRequestID(t *testing.T) {
-	request := mcp.CallToolRequest{Params: mcp.CallToolParams{Name: "list_workspaces"}}
-
-	t.Run("logs the ID from the context and passes it on", func(t *testing.T) {
-		var buf bytes.Buffer
-		logger := log.New()
-		logger.SetOutput(&buf)
-
-		var nextID string
-		handler := ToolLoggingMiddleware(logger)(func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			nextID = RequestIDFromContext(ctx)
-			return mcp.NewToolResultText("ok"), nil
-		})
-
-		_, err := handler(WithRequestID(context.Background(), "req-123"), request)
-		require.NoError(t, err)
-		assert.Equal(t, "req-123", nextID)
-		assert.Contains(t, buf.String(), "request_id=req-123")
-	})
-
-	t.Run("adds an ID when there isn't one, like in stdio mode", func(t *testing.T) {
-		var buf bytes.Buffer
-		logger := log.New()
-		logger.SetOutput(&buf)
-
-		var nextID string
-		handler := ToolLoggingMiddleware(logger)(func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			nextID = RequestIDFromContext(ctx)
-			return mcp.NewToolResultText("ok"), nil
-		})
-
-		_, err := handler(context.Background(), request)
-		require.NoError(t, err)
-		require.NotEmpty(t, nextID)
-		assert.Contains(t, buf.String(), "request_id="+nextID)
-	})
 }
